@@ -48,74 +48,80 @@ def contrast_ratio(c1: str, c2: str) -> float:
     return ui_theme.contrast(c1, c2)
 
 
-def palette(level: int) -> dict[str, str]:
-    """Generate the dark (night) palette for the given contrast level (0..100) / Згенерувати темну (нічну) палітру для заданого рівня контрасту (0..100)."""
-    level = max(0, min(100, level))
-    
-    # Background gets darker as level decreases (down to #000000 at level 0)
-    # Фонон стає темнішим із зменшенням рівня (до #000000 на рівні 0)
-    bg_val = int(12 + (level / 100) * 8) if level > 0 else 0
-    bg = f"#{bg_val:02x}{bg_val:02x}{bg_val:02x}"
-    
-    surf_val = bg_val + int(12 + (level / 100) * 15)
-    surf = f"#{surf_val:02x}{surf_val:02x}{surf_val:02x}"
-    
-    alt_val = surf_val + int(8 + (level / 100) * 10)
-    surf_alt = f"#{alt_val:02x}{alt_val:02x}{alt_val:02x}"
-    
-    border_val = alt_val + int(20 + (level / 100) * 30)
-    border = f"#{border_val:02x}{border_val:02x}{border_val:02x}"
-    
-    fg_val = int(180 + (level / 100) * 75)
-    fg = f"#{fg_val:02x}{fg_val:02x}{fg_val:02x}"
-    
-    fg2_val = int(120 + (level / 100) * 60)
-    fg2 = f"#{fg2_val:02x}{fg2_val:02x}{fg2_val:02x}"
+def _mix(a: str, b: str, t: float) -> str:
+    """Blend two #rrggbb colours: t=0 -> a, t=1 -> b. / Змішати два кольори."""
+    a, b = a.lstrip("#"), b.lstrip("#")
+    return "#" + "".join(f"{round(int(a[i:i + 2], 16) + (int(b[i:i + 2], 16) - int(a[i:i + 2], 16)) * t):02x}"
+                         for i in (0, 2, 4))
 
+
+def palette(level: int) -> dict[str, str]:
+    """Dark (night) palette; the «Contrast» knob is text brightness on black: 0 = darkest (dim grey text on pure black,
+    still readable), 100 = brightest (white text). The change is now clearly visible.
+    Темна (нічна) палітра; регулятор — яскравість тексту на чорному: 0 — найтемніше, 100 — найяскравіше."""
+    t = max(0, min(100, level)) / 100
+    bg = _mix("#000000", "#1b1b1b", t)
+    fg = _mix("#808080", "#ffffff", t)
     return {
         "BG": bg,
-        "SURFACE": surf,
-        "SURFACE2": surf_alt,
-        "HOVER": border,
-        "BORDER": border,
+        "SURFACE": _mix("#0c0c0c", "#262626", t),
+        "SURFACE2": _mix("#161616", "#303030", t),
+        "HOVER": _mix("#262626", "#454545", t),
+        "BORDER": _mix("#3a3a3a", "#6a6a6a", t),
         "FG": fg,
-        "FG2": fg2,
+        "FG2": _mix("#7a7a7a", "#d0d0d0", t),
         "LOG_BG": bg,
         "LOG_FG": fg,
         "ACCENT": CAMPBELL["cyan"],
-        "WARN": CAMPBELL["dark_yellow"],
-        "ERR": CAMPBELL["dark_red"],
-        "OK": CAMPBELL["dark_green"],
+        "WARN": CAMPBELL["yellow"],
+        "ERR": CAMPBELL["red"],
+        "OK": CAMPBELL["green"],
     }
 
 
+def day_palette(level: int) -> dict[str, str]:
+    """Light (day) palette with the same knob: 0 = soft (grey paper, dark-grey text), 100 = white paper, black text.
+    Світла (денна) палітра з тим самим регулятором: 0 — м'яка, 100 — біле й чорне."""
+    t = max(0, min(100, level)) / 100
+    d = ui_theme.palette("day")
+    bg = _mix("#e3e5e8", "#ffffff", t)
+    return {
+        "BG": bg,
+        "SURFACE": _mix("#eceef0", "#ffffff", t),
+        "SURFACE2": _mix("#d7dadf", "#eef0f2", t),
+        "HOVER": _mix("#c9cdd3", "#dde1e6", t),
+        "BORDER": _mix("#8a8f96", "#5f646b", t),
+        "FG": _mix("#3b3f45", "#000000", t),
+        "FG2": _mix("#4d535b", "#2a2e33", t),
+        "LOG_BG": _mix("#eceef0", "#ffffff", t),
+        "LOG_FG": _mix("#3b3f45", "#000000", t),
+        "ACCENT": d["primary"],
+        "WARN": d["warning"],
+        "ERR": d["error"],
+        "OK": d["success"],
+    }
+
+
+def windows_is_light(read_windows_light=None) -> bool | None:
+    """True/False from Windows, None if it cannot be read. / Світла тема Windows: True/False або None."""
+    try:
+        return bool((read_windows_light or ui_theme.read_windows_light)())
+    except Exception:
+        return None
+
+
 def palette_for(mode: str, level: int, read_windows_light=None) -> dict[str, str]:
-    """Return palette for mode ('night', 'day', 'system'), level, and Windows light mode reader / Повернути палітру для режиму, рівня та зчитувача світлого режиму Windows."""
-    if mode == "night":
-        return palette(level)
-    elif mode == "day":
-        day_p = ui_theme.palette("day")
-        return {
-            "BG": day_p["bg"],
-            "SURFACE": day_p["surface"],
-            "SURFACE2": day_p["surface_alt"],
-            "HOVER": day_p["surface_alt"],
-            "BORDER": day_p["outline"],
-            "FG": day_p["on_surface"],
-            "FG2": day_p["muted"],
-            "LOG_BG": day_p["surface"],
-            "LOG_FG": day_p["on_surface"],
-            "ACCENT": day_p["primary"],
-            "WARN": day_p["warning"],
-            "ERR": day_p["error"],
-            "OK": day_p["success"],
-        }
-    elif mode == "system":
-        checker = read_windows_light or ui_theme.read_windows_light
-        is_light = checker()
-        if is_light:
-            return palette_for("day", level, read_windows_light)
-        else:
-            return palette(level)
-    else:
-        return palette(level)
+    """Palette for 'day' / 'night' / 'system' (as in Windows; unreadable Windows -> night). The level works in
+    EVERY mode. / Палітра для режиму; регулятор контрасту працює в УСІХ режимах."""
+    if mode == "day":
+        return day_palette(level)
+    if mode == "system":
+        return day_palette(level) if windows_is_light(read_windows_light) else palette(level)
+    return palette(level)
+
+
+def ttk_theme(mode: str, available) -> str:
+    """Always our own 'clam' look. The native 'vista' look crashed DANTE live on 30.11.2026, so «As in Windows» now
+    follows Windows' light/dark colours only. / Завжди власний вигляд 'clam': рідний 'vista' обвалив Данте 30.11,
+    тож «Як у Windows» бере лише світлі/темні кольори Windows."""
+    return "clam"

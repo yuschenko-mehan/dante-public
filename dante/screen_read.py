@@ -3,6 +3,7 @@
 
 import argparse
 import datetime
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +88,8 @@ if ($hwnd) {{
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+        [DllImport("user32.dll")]
+        public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
         [StructLayout(LayoutKind.Sequential)]
         public struct RECT {{ public int Left; public int Top; public int Right; public int Bottom; }}
     }}
@@ -98,7 +101,11 @@ if ($hwnd) {{
     if ($w -gt 0 -and $h -gt 0) {{
         $bmp = New-Object System.Drawing.Bitmap $w, $h
         $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($w, $h)))
+        # PrintWindow draws the window itself even when other windows cover it (2 = full content)
+        $hdc = $graphics.GetHdc()
+        $ok = [Win32]::PrintWindow($hwnd, $hdc, 2)
+        $graphics.ReleaseHdc($hdc)
+        if (-not $ok) {{ $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size($w, $h))) }}
         $bmp.Save('{out_str}')
         $graphics.Dispose()
         $bmp.Dispose()
@@ -127,13 +134,20 @@ $graphics.Dispose()
 $bmp.Dispose()
 """
 
-    return ["powershell", "-Command", ps_script]
+    # Hidden window (otherwise the capture photographs its own PowerShell window - found live 30.11) and
+    # -EncodedCommand (UTF-16) so Cyrillic window titles survive the command line.
+    # Приховане вікно (інакше знімок фотографує власне вікно PowerShell — знайдено наживо 30.11) і
+    # -EncodedCommand, щоб кириличні заголовки вікон не псувалися.
+    import base64
+    enc = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+    return ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", enc]
 
 
 def default_capture(out_path: Union[str, Path], window: Optional[str] = None) -> Path:
     # Execute capture command / Виконати команду захоплення
     cmd = capture_command(out_path, window=window)
-    subprocess.run(cmd, check=True)
+    flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW / без вікна консолі
+    subprocess.run(cmd, check=True, creationflags=flags, capture_output=True)
     return Path(out_path)
 
 

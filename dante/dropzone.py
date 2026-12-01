@@ -85,7 +85,8 @@ def handle_drop(paths, drop_dir=DROP, inbox=INBOX, now=time.time) -> dict:
     }
 
 
-_KEEP = []          # keep ctypes callbacks alive / тримати колбеки живими
+_KEEP = []
+_PENDING = []  # drops waiting for the Tk loop / кинуті файли чекають циклу Tk          # keep ctypes callbacks alive / тримати колбеки живими
 
 
 def hook_window(widget, callback) -> bool:
@@ -122,19 +123,39 @@ def hook_window(widget, callback) -> bool:
         old = [None]
 
         def proc(h, msg, wp, lp):
-            if msg == WM_DROPFILES:
-                n = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
-                files = []
-                for i in range(n):
-                    ln = shell32.DragQueryFileW(wp, i, None, 0) + 1
-                    buf = ctypes.create_unicode_buffer(ln)
-                    shell32.DragQueryFileW(wp, i, buf, ln)
-                    files.append(buf.value)
-                shell32.DragFinish(wp)
-                widget.after(0, callback, files)
-                return 0
+            # an exception inside a window procedure can kill the process: catch everything
+            # виняток у віконній процедурі може вбити процес: ловимо все
+            try:
+                if msg == WM_DROPFILES:
+                    n = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
+                    files = []
+                    for i in range(n):
+                        ln = shell32.DragQueryFileW(wp, i, None, 0) + 1
+                        buf = ctypes.create_unicode_buffer(ln)
+                        shell32.DragQueryFileW(wp, i, buf, ln)
+                        files.append(buf.value)
+                    shell32.DragFinish(wp)
+                    _PENDING.append((callback, files))
+                    return 0
+            except Exception:
+                pass
             return user32.CallWindowProcW(old[0], h, msg, wp, lp)
 
+        def poll():
+            # deliver drops from the normal Tk loop, not from inside the window procedure
+            # передати кинуті файли зі звичайного циклу Tk, а не з віконної процедури
+            while _PENDING:
+                fn, fl = _PENDING.pop(0)
+                try:
+                    fn(fl)
+                except Exception:
+                    pass
+            try:
+                widget.after(300, poll)
+            except Exception:
+                pass
+
+        widget.after(300, poll)
         cb = WNDPROC(proc)
         _KEEP.append(cb)
         old[0] = user32.SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ctypes.cast(cb, ctypes.c_void_p))

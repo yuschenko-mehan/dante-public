@@ -20,6 +20,12 @@ from dante.i18n import LANGS, t
 # Windows PowerShell style; text/background contrast follows the «Contrast» slider (0 = darkest .. 100)
 from dante.theme import CAMPBELL, palette, palette_for, step as _step, value_from_x, x_from_value  # noqa: E402
 from dante import ui_theme  # noqa: E402
+from dante import theme as _TH  # noqa: E402
+try:  # hover explanations / пояснення при наведенні
+    from dante.tooltips import Tooltip, tip as _tip  # noqa: E402
+except Exception:  # pragma: no cover
+    Tooltip = None
+    def _tip(lang, key): return ""
 UI_JSON = Path(__file__).resolve().parents[1] / "ui.json"
 
 ACCENT, ACCENT_HOVER, ACCENT_FG = CAMPBELL["cyan"], "#8ae6e6", "#000000"
@@ -222,7 +228,8 @@ class DanteWindow:
         root.configure(bg=self.P["BG"])
         self.setup_fonts()
         self._style()
-        _dark_title_bar(root)
+        if ui_theme.luminance(self.P["BG"]) < 0.2:  # dark title bar only for dark looks / темний заголовок лише для темного
+            _dark_title_bar(root)
 
         self.build()
         self.say(t(self.lang, "welcome"))
@@ -270,7 +277,8 @@ class DanteWindow:
         BG, SURFACE, SURFACE2, HOVER, BORDER, FG, FG2, LOG_BG = (
             P[k] for k in ("BG", "SURFACE", "SURFACE2", "HOVER", "BORDER", "FG", "FG2", "LOG_BG"))
         st = ttk.Style(root)
-        st.theme_use("clam")
+        # As in Windows -> native Windows look / Як у Windows -> рідний вигляд Windows
+        st.theme_use(_TH.ttk_theme(self.theme_mode, st.theme_names()))
         base = self.F(11)
         root.option_add("*Font", base)
         root.option_add("*TCombobox*Listbox.background", SURFACE)
@@ -341,7 +349,8 @@ class DanteWindow:
         self.slider.c.pack(side="right", padx=(6, 2))
         ttk.Label(head, text=t(lg, "contrast")).pack(side="right")
         # Day / Night / As in Windows / День / Ніч / Як у Windows
-        ttk.Button(head, text=ui_theme.mode_label(self.theme_mode, lg), command=self.cycle_theme).pack(side="right", padx=(0, 12))
+        self._tipped(ttk.Button(head, text=ui_theme.mode_label(self.theme_mode, lg), command=self.cycle_theme),
+                     "theme").pack(side="right", padx=(0, 12))
 
         top = ttk.Frame(root, padding=(14, 8, 14, 6))
         top.pack(fill="x")
@@ -349,8 +358,8 @@ class DanteWindow:
         self.project = tk.StringVar(value=self.state.project)
         self.project_box = ttk.Combobox(top, textvariable=self.project, values=self.state.recent)
         self.project_box.pack(side="left", fill="x", expand=True, padx=8)
-        ttk.Button(top, text=t(lg, "folder_btn"), command=self.pick_folder).pack(side="left")
-        ttk.Button(top, text=t(lg, "open_folder"), command=self.open_folder).pack(side="left", padx=6)
+        self._tipped(ttk.Button(top, text=t(lg, "folder_btn"), command=self.pick_folder), "folder_btn").pack(side="left")
+        self._tipped(ttk.Button(top, text=t(lg, "open_folder"), command=self.open_folder), "open_folder").pack(side="left", padx=6)
         self.lang_box = ttk.Combobox(top, values=list(LANGS.values()), state="readonly", width=11)
         self.lang_box.set(LANGS[lg])
         self.lang_box.bind("<<ComboboxSelected>>", self.change_language)
@@ -416,20 +425,29 @@ class DanteWindow:
                 ("stop", "Danger.TButton", self.stop)]
         for i, (key, style, cmd) in enumerate(row1):
             b1.columnconfigure(i, weight=1, uniform="b1")
-            ttk.Button(b1, text=t(lg, key), style=style, command=cmd).grid(
+            self._tipped(ttk.Button(b1, text=t(lg, key), style=style, command=cmd), key).grid(
                 row=0, column=i, sticky="ew", padx=(0 if i == 0 else 4, 0 if i == len(row1) - 1 else 4))
 
         b2 = ttk.Frame(root, padding=(14, 4, 14, 10))
         b2.pack(fill="x")
+        # 6 everyday buttons + one "More" menu instead of 11 tiny buttons / 6 щоденних кнопок + меню «Ще»
         row2 = [("test_btn", self.run_tests), ("undo", self.undo),
                 ("history", lambda: self.start("history")), ("journal", self.open_audit),
-                ("wallet", self.wallet), ("ping", lambda: self.start("ping")), ("models_btn", self.open_models),
-                ("github_btn", self.open_github), ("flash_to", lambda: self.flash_keys("to")),
+                ("ping", lambda: self.start("ping")), ("models_btn", self.open_models)]
+        more = [("wallet", self.wallet), ("github_btn", self.open_github), ("flash_to", lambda: self.flash_keys("to")),
                 ("flash_from", lambda: self.flash_keys("from")), ("keys", self.show_help)]
+        n = len(row2) + 1
         for i, (key, cmd) in enumerate(row2):
             b2.columnconfigure(i, weight=1, uniform="b2")
-            ttk.Button(b2, text=t(lg, key), command=cmd, style="Small.TButton").grid(
-                row=0, column=i, sticky="ew", padx=(0 if i == 0 else 3, 0 if i == len(row2) - 1 else 3))
+            self._tipped(ttk.Button(b2, text=t(lg, key), command=cmd, style="Small.TButton"), key).grid(
+                row=0, column=i, sticky="ew", padx=(0 if i == 0 else 3, 3))
+        b2.columnconfigure(n - 1, weight=1, uniform="b2")
+        mb = ttk.Menubutton(b2, text=("Ще ▾" if lg == "uk" else "More ▾"), style="Small.TButton")
+        menu = tk.Menu(mb, tearoff=False)
+        for key, cmd in more:
+            menu.add_command(label=t(lg, key).strip() + "  —  " + _tip(lg, key), command=cmd)
+        mb["menu"] = menu
+        self._tipped(mb, "more_btn").grid(row=0, column=n - 1, sticky="ew", padx=(3, 0))
 
         logf = ttk.Frame(root, padding=(14, 0, 14, 14))
         logf.pack(fill="both", expand=True)
@@ -526,6 +544,15 @@ class DanteWindow:
             return
         self.state.lang = new
         self.rebuild(t(new, "lang_note"))
+
+    def _tipped(self, widget, key):
+        """Attach a hover explanation in the current language. / Додати пояснення при наведенні поточною мовою."""
+        if Tooltip is not None:
+            try:
+                Tooltip(widget, lambda k=key: _tip(self.lang, k))
+            except Exception:
+                pass
+        return widget
 
     def _reg(self, widget, **roles):
         """Remember which colour role each option of a tk widget uses, and paint it now."""
@@ -852,6 +879,19 @@ def _hide_console() -> None:
             ctypes.windll.user32.ShowWindow(hwnd, 0)
 
 
+
+def _crash_log():
+    """Write Python and native crashes of the window to outbox\\gui-crash.log. / Журнал падінь вікна."""
+    try:
+        import faulthandler, datetime
+        p = Path(__file__).resolve().parents[2] / "outbox" / "gui-crash.log"
+        f = open(p, "a", encoding="utf-8")
+        f.write(f"\n=== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} start {Path(__file__).name} ===\n"); f.flush()
+        faulthandler.enable(f)
+        return f
+    except Exception:
+        return None
+
 def main() -> int:
     try:
         import tkinter  # noqa: F401
@@ -862,7 +902,14 @@ def main() -> int:
         _hide_console()
     try:
         win = DanteWindow()
+        _log = _crash_log()
+        if _log is not None:  # errors in button handlers go to the crash log / помилки кнопок — у журнал падінь
+            import traceback as _tb
+            win.root.report_callback_exception = lambda *e: (_tb.print_exception(*e, file=_log), _log.flush())
         try:  # drag files straight into the window, like into a chat / перетягувати файли прямо у вікно, як у чат
+            import os as _os
+            if _os.environ.get("DANTE_DROP") != "1":  # drag-drop hook off until the crash is found (30.11) / вимкнено до з'ясування падіння
+                raise RuntimeError("dropzone disabled")
             from dante import dropzone
             from tkinter import messagebox
             dropzone.enable(win.root, on_status=lambda m: messagebox.showinfo("DANTE", m, parent=win.root))

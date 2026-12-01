@@ -92,18 +92,29 @@ class ReadTest(unittest.TestCase):
 
 
 class CaptureCommandTest(unittest.TestCase):
+    @staticmethod
+    def _script(cmd):
+        """The PowerShell script travels as -EncodedCommand (UTF-16 base64) since 30.11 - decode it.
+        Скрипт PowerShell з 30.11 передається як -EncodedCommand — розкодувати."""
+        import base64
+        if "-EncodedCommand" in cmd:
+            return base64.b64decode(cmd[cmd.index("-EncodedCommand") + 1]).decode("utf-16-le")
+        return " ".join(cmd)
+
     def test_powershell_capture_command(self):
         cmd = S.capture_command(r"C:\x\s.png")
         self.assertEqual(cmd[0].lower(), "powershell")
-        joined = " ".join(cmd)
+        self.assertIn("Hidden", cmd)     # no flashing window / без вікна, що вигулькує
+        joined = self._script(cmd)
         self.assertIn("System.Drawing", joined)
         self.assertIn(r"C:\x\s.png", joined)
         self.assertIn("CopyFromScreen", joined)
 
     def test_window_capture_uses_the_title(self):
-        joined = " ".join(S.capture_command(r"C:\x\s.png", window="Блокнот"))
+        joined = self._script(S.capture_command(r"C:\x\s.png", window="Блокнот"))
         self.assertIn("Блокнот", joined)
         self.assertIn("GetWindowRect", joined)
+        self.assertIn("PrintWindow", joined)   # covered windows are still captured / закриті вікна теж знімаються
 
 
 if __name__ == "__main__":

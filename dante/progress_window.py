@@ -276,10 +276,30 @@ class ProgressWindow:
             self.place()
 
 
+
+def _crash_log():
+    """Write Python and native crashes of the window to outbox\\gui-crash.log. / Журнал падінь вікна."""
+    try:
+        import faulthandler, datetime
+        p = Path(__file__).resolve().parents[2] / "outbox" / "gui-crash.log"
+        f = open(p, "a", encoding="utf-8")
+        f.write(f"\n=== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} start {Path(__file__).name} ===\n"); f.flush()
+        faulthandler.enable(f)
+        return f
+    except Exception:
+        return None
+
 def main() -> None:
     root = tk.Tk()
     pw = ProgressWindow(root)
+    _log = _crash_log()
+    if _log is not None:  # errors in button handlers go to the crash log / помилки кнопок — у журнал падінь
+        import traceback as _tb
+        root.report_callback_exception = lambda *e: (_tb.print_exception(*e, file=_log), _log.flush())
     try:  # drag files straight onto the bar / перетягувати файли прямо на смужку
+        import os as _os
+        if _os.environ.get("DANTE_DROP") != "1":  # drag-drop hook off until the crash is found (30.11) / вимкнено до з'ясування падіння
+            raise RuntimeError("dropzone disabled")
         from dante import dropzone
         dropzone.enable(root, on_status=lambda m: pw.text.configure(text=m))
     except Exception:

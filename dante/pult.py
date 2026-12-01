@@ -433,6 +433,11 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 sched.tick()
                 pulse.tick()
+                try:  # daily jobs: Publicist, evidence... / щоденні завдання: Публіцист, докази...
+                    from dante import daily
+                    daily.tick(base / "daily", inbox, outbox / "daily.state.json", say=say)
+                except Exception as e:
+                    say("daily:", type(e).__name__, e)
             except OSError as e:  # e.g. a file locked for a moment / файл ненадовго зайнятий
                 say("retry:", e)
             except Exception as e:  # never stop the remote / пульт ніколи не зупиняється
