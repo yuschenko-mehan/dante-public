@@ -81,7 +81,9 @@ def plan_load(idle_seconds, settings, cpu_threads, gpu_temp):
 
     # Rule 4: otherwise -> idle
     # Правило 4: інакше -> простій
-    parallel = max(2, cpu_threads // 2)
+    # Idle never runs fewer jobs than busy (author 01.12: load the PC, leave ~20%).
+    # У простої — не менше, ніж при роботі автора (автор 01.12: вантажити ПК, лишити ~20%).
+    parallel = max(2, cpu_threads // 2, busy_parallel)
     return {"parallel": parallel, "train": True, "reason": "idle"}
 
 

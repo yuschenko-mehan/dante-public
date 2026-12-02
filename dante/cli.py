@@ -134,6 +134,25 @@ def _cmd_approve(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as e:
         print(f"Немає плану в {root}: {e}. Спершу складіть план.")
         return 2
+    from dante.gui_logic import critic_enabled
+
+    if critic_enabled() and not getattr(args, "no_critic", False):
+        # The critic improves the plan before approval (author's rule) / критик покращує план перед погодженням
+        from dante.planner import improve_plan
+
+        s = load_settings(Path(args.config))
+        llm = _make_llm(s, plan.goal)
+        if llm is None:
+            print("Критик недоступний (немає моделей) — погоджую план без покращень.")
+        else:
+            print("Критик покращує план...")
+            try:
+                plan, changes = improve_plan(plan, root, llm)
+            except LLMError as e:
+                changes = [f"Критик недоступний ({e}) — план без змін."]
+            print("ЗАУВАЖЕННЯ КРИТИКА:")
+            for ch in changes:
+                print(f"  • {ch}")
     plan.approved = True
     plan.save(root)
     print(plan.describe())
@@ -349,6 +368,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     result = run_mission(task, test, ws, llm, s, audit, context_files=context, read_only_files=read_only,
                       lessons_path=LESSONS_FILE, map_text=map_text, critic=use_critic, teacher=teacher)
 
+    if result is None:  # mission ended without a result (all models failed) / місія без результату
+        print("FAILED: mission returned no result (models unavailable?) / місія не дала результату")
+        print(f"Audit log: {audit.path}")
+        return 1
     status = "SUCCESS" if result.success else "FAILED"
     print(f"{status} after {result.attempts} attempt(s). Files: {', '.join(result.files) or '-'}")
     if result.error:
@@ -433,6 +456,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     ap = sub.add_parser("approve", help="Architect: approve the saved plan")
     ap.add_argument("--project", required=True)
+    ap.add_argument("--no-critic", action="store_true", help="approve as is, without the critic's improvements")
     ap.set_defaults(func=_cmd_approve)
 
     sub.add_parser("gui", help="open the DANTE window (buttons, hotkeys, STOP)").set_defaults(func=_cmd_gui)

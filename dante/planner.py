@@ -176,6 +176,65 @@ def make_plan(goal: str, root: Path, llm: LLM, default_check: str = "", attempts
     raise ValueError(f"The model could not make a valid plan: {last_error}")
 
 
+CRITIC_PLAN_PROMPT = """You are the CRITIC of a software plan. Your job is to IMPROVE it, not only to judge it.
+Look for: missing steps (tests, error handling, docs the goal needs), steps that are too big,
+vague descriptions, wrong or missing files, weak checks (a check must run tests of the behaviour).
+Keep the goal. Keep every useful step; you may split, reorder, sharpen or add steps.
+Write titles and descriptions in Ukrainian, simply, for a non-programmer.
+
+Answer ONLY with JSON, no other text:
+{"score": 0-10, "changes": ["what you improved, in Ukrainian"],
+ "summary": "...", "steps": [{"title": "...", "description": "...", "files": ["path"], "check": "command"}]}
+"""
+
+
+def improve_plan(plan: Plan, root: Path, llm: LLM, default_check: str = "", attempts: int = 2) -> tuple[Plan, list[str]]:
+    """Critic improves the plan before approval; never returns a worse plan.
+    Критик покращує план перед погодженням; гіршого плану не повертає.
+
+    Returns (plan, changes). If the critic answer is invalid, or it drops more than half of the
+    steps, or it changes nothing, the original plan is returned with an explanation in `changes`.
+    Якщо відповідь критика хибна, викидає понад половину кроків або нічого не змінює —
+    лишається початковий план, а в `changes` пояснення.
+    """
+    original = json.dumps(asdict(plan), ensure_ascii=False, indent=2)
+    user = f"PLAN TO IMPROVE:\n{original}\n\nPROJECT MAP:\n{map_project(root)}\n"
+    if default_check:
+        user += f"\nDefault check command for this project: {default_check}\n"
+    last_error = ""
+    for _ in range(attempts):
+        resp = llm.complete(CRITIC_PLAN_PROMPT,
+                            user + (f"\nYour previous answer was invalid: {last_error}" if last_error else ""))
+        try:
+            data = _extract_json(resp.content)
+            fallback_check = default_check or (plan.steps[0].check if plan.steps else "")
+            steps = [
+                Step(id=i + 1, title=str(s["title"]), description=str(s.get("description", "")),
+                     files=[str(f) for f in s.get("files", [])], check=str(s.get("check") or fallback_check))
+                for i, s in enumerate(data["steps"])
+            ]
+            if not steps:
+                raise ValueError("plan has no steps")
+            missing = [st.id for st in steps if not st.check.strip()]
+            if missing:
+                raise ValueError(f"every step needs a check command; missing in steps {missing}")
+            weak = [st.id for st in steps if re.fullmatch(r'\s*python3?\s+-c\s+["\']?\s*import\s+[\w.]+\s*["\']?\s*', st.check)]
+            if weak:
+                raise ValueError(f"check in steps {weak} only imports a module; it must run tests of the behaviour")
+            if len(steps) * 2 < len(plan.steps):
+                return plan, ["Критик викинув понад половину кроків — лишаю початковий план."]
+            changes = [str(c) for c in data.get("changes", []) if str(c).strip()]
+            new = Plan(goal=plan.goal, summary=str(data.get("summary") or plan.summary), steps=steps)
+            same = [(s.title, s.description, s.files, s.check) for s in new.steps] == \
+                   [(s.title, s.description, s.files, s.check) for s in plan.steps]
+            if same:
+                return plan, changes or ["Критик не знайшов, що покращити."]
+            return new, changes or ["Критик переписав план (без переліку змін)."]
+        except (ValueError, KeyError, TypeError) as e:
+            last_error = str(e)
+    return plan, [f"Відповідь критика непридатна ({last_error}) — лишаю початковий план."]
+
+
 def execute_plan(
     plan: Plan, root: Path, llm: LLM, settings: Settings, audit: AuditLog,
     protect: tuple[str, ...] = (), on_step: Callable[[Step, LoopResult], None] | None = None,

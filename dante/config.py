@@ -165,7 +165,11 @@ def with_hub(s: Settings, models_path: Path | None = None) -> Settings:
     if not extra:
         return s
     order = list(s.order)
-    first_backup = next((i for i, n in enumerate(order) if n in ("local", "local-7b")), len(order))
+    # Insert before the first model that is really a backup here; a team that made its local models
+    # the main ones (backup = false) keeps them first. / Перед першою справді резервною моделлю;
+    # якщо бригада зробила локальні моделі основними (backup = false), вони лишаються першими.
+    is_backup = {p.name: p.backup for p in s.providers}
+    first_backup = next((i for i, n in enumerate(order) if is_backup.get(n, False)), len(order))
     new = [p.name for p in extra if p.name not in order]
     order[first_backup:first_backup] = new
     return replace(s, providers=tuple(s.providers) + tuple(extra), order=tuple(order))
