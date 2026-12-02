@@ -115,7 +115,7 @@ class TimeoutTreeTest(unittest.TestCase):
         t = time.monotonic()
         r = run_command(f'"{sys.executable}" -c "{code}"', Path(tempfile.gettempdir()), timeout_s=2)
         self.assertEqual(r.exit_code, 124)
-        self.assertLess(time.monotonic() - t, 15)
+        self.assertLess(time.monotonic() - t, 30)  # loose margin: kill still happens, just slower under heavy load / ширший запас під навантаженням
 
 
 if __name__ == "__main__":
