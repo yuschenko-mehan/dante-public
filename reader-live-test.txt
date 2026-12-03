@@ -1,0 +1,21 @@
+﻿=== Reader live test 2026-11-19T08:42:51 ===
+browser: C:\Program Files\Google\Chrome\Application\chrome.exe
+
+--- test 1: fake chat with lazy history (needs scrolling up) ---
+old.py
+calc.py
+run.bat
+block_01.sh
+files: 4
+  PASS run.bat
+  PASS calc.py
+  PASS old.py
+  PASS block_01.sh
+TEST 1: PASSED
+
+--- test 2: real web page (Python tutorial) ---
+block_41.txt
+block_42.txt
+files: 42
+TEST 2: PASSED (42 code blocks saved)
+DONE

@@ -1,0 +1,16 @@
+﻿DANTE local model tuning 2026-11-18T15:02:59
+keep-awake: on (only while downloading)
+physical cores: 6
+=== qwen2.5-coder:7b ===
+pulling qwen2.5-coder:7b ...
+success [K[?25h[?2026l
+success [K[?25h[?2026l
+speed_tokens_per_s=5.7  load_s=17  answer_tokens=365
+placement (CPU/GPU split):
+NAME                     ID              SIZE      PROCESSOR          CONTEXT    RUNNER      UNTIL              
+dante-coder-7b:latest    07ba7e55a711    5.4 GB    85%/15% CPU/GPU    8192       llamacpp    4 minutes from now    
+
+=== RAM / pagefile ===
+RAM free_GB=3.3 of 15.9
+pagefile C:\pagefile.sys allocated_MB=1024 used_MB=164
+DONE

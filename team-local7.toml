@@ -1,0 +1,11 @@
+# Strong local crew: only the 7B model on this PC (CPU-heavy, runs beside the 3B one). Claude, 01.12.2026
+# Сильна локальна бригада: лише 7B-модель на цьому ПК (вантажить процесор, працює поруч із 3B).
+strategy = "fallback"
+max_tokens = 8192
+max_fix_attempts = 3
+solo_attempts = 2
+order = ["local-7b"]
+
+[providers.local-7b]
+backup = false
+max_tokens = 8192

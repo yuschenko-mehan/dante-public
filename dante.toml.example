@@ -1,0 +1,48 @@
+# DANTE settings. Copy this file to dante.toml only if you want to change something.
+# API keys are NOT written here: each lives in its own environment variable.
+
+# Which models to use and in what order. Models without a key are skipped.
+order = ["qwen", "gemini", "claude"]
+
+# "rotate"   - each new attempt goes to the next model (a fresh pair of eyes on the error)
+# "fallback" - always start with the first model; the next one only if it fails
+strategy = "rotate"
+
+temperature = 0.2
+max_tokens = 4096
+max_fix_attempts = 3
+command_timeout_s = 300
+
+# Change a model (uncomment):
+# [providers.claude]
+# model = "claude-opus-5-5"
+
+# Add any other OpenAI-compatible model, e.g. a free local one:
+# [providers.local]
+# base_url = "http://localhost:11434/v1"
+# model = "qwen2.5-coder"
+# api_key_env = "LOCAL_API_KEY"
+
+# ---------------- MONEY (Wallet) ----------------
+# By default DANTE uses ONLY free models. Paid ones (qwen via DashScope, claude, mistral,
+# and any new provider you add here) are skipped.
+# To ever allow paid models, ALL of this is needed:
+#   allow_paid = true, a price for the model, limits > 0,
+#   and before each task you will be asked TWICE, with the sum shown.
+# allow_paid = false
+# budget_task_usd = 0.10
+# budget_day_usd = 0.50
+# budget_month_usd = 5.00
+# uah_per_usd = 41.5          # your exchange rate, to see sums in hryvnias
+# task_time_limit_s = 900     # stop a task after 15 minutes
+#
+# [providers.claude]
+# price_in_usd_per_m = 0.0    # fill in from the provider's price page (USD per 1M tokens)
+# price_out_usd_per_m = 0.0
+#
+# A free provider you add yourself must be marked free explicitly:
+# [providers.local]
+# base_url = "http://localhost:11434/v1"
+# model = "qwen2.5-coder"
+# api_key_env = "LOCAL_API_KEY"
+# paid = false

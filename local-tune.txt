@@ -1,0 +1,13 @@
+﻿DANTE local model tuning 2026-11-18T13:56:49
+physical cores: 6
+=== qwen2.5-coder:3b ===
+success [K[?25h[?2026l
+speed_tokens_per_s=9.9  load_s=9.6  answer_tokens=446
+placement (CPU/GPU split):
+NAME                     ID              SIZE      PROCESSOR          CONTEXT    RUNNER      UNTIL              
+dante-coder-3b:latest    026f2997ddff    1.4 GB    40%/60% CPU/GPU    8192       llamacpp    4 minutes from now    
+
+=== RAM / pagefile ===
+RAM free_GB=5.5 of 15.9
+pagefile C:\pagefile.sys allocated_MB=1024 used_MB=183
+DONE

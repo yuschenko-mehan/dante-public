@@ -1,0 +1,4 @@
+Drafting fonts installed in Windows: none
+OpenGost: downloaded: OpenGostTypeA-Regular.ttf, OpenGostTypeB-Regular.ttf, LICENSE
+Font files in DANTE\fonts: OpenGostTypeA-Regular.ttf, OpenGostTypeB-Regular.ttf
+DANTE will use: OpenGost Type A TT (drawn slanted)

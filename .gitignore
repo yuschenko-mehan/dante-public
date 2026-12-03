@@ -1,8 +1,9 @@
 keys.txt
+keys-check.txt
+audit/
+__pycache__/
 .env
 dante.toml
 models.json
-audit/
-__pycache__/
 *.pyc
 chrome-dante/

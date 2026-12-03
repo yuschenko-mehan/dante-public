@@ -176,10 +176,17 @@ def make_plan(goal: str, root: Path, llm: LLM, default_check: str = "", attempts
     raise ValueError(f"The model could not make a valid plan: {last_error}")
 
 
-CRITIC_PLAN_PROMPT = """You are the CRITIC of a software plan. Your job is to IMPROVE it, not only to judge it.
-Look for: missing steps (tests, error handling, docs the goal needs), steps that are too big,
-vague descriptions, wrong or missing files, weak checks (a check must run tests of the behaviour).
-Keep the goal. Keep every useful step; you may split, reorder, sharpen or add steps.
+CRITIC_PLAN_PROMPT = """You are the STRICT CRITIC of a software plan. Your job is to IMPROVE it, not only to judge it.
+Assume the first draft is NOT good enough yet: find at least one real, concrete improvement. Hold a high bar.
+Demand, and add steps to guarantee:
+- every step's check runs REAL behaviour tests that call the new code; reject checks that only import a module,
+  only build, or only test that a file exists. Tests for new behaviour live in the SAME step as the code or earlier.
+- error handling and the obvious edge cases (empty input, missing file, bad data, limits) are covered by steps/tests.
+- each step changes AT MOST 2 files; split any step that is too big; sharpen vague titles or descriptions.
+- missing steps the goal truly needs (tests, error handling, docs) are added; wrong or missing file paths are fixed.
+Keep the goal and every useful step; you may split, reorder, sharpen or add steps. Do not drop more than half.
+Score honestly: give 9-10 ONLY when every step is small, independently testable, and its check truly exercises the
+new behaviour; otherwise score lower and improve the plan until it would deserve a high score.
 Write titles and descriptions in Ukrainian, simply, for a non-programmer.
 
 Answer ONLY with JSON, no other text:
@@ -188,7 +195,7 @@ Answer ONLY with JSON, no other text:
 """
 
 
-def improve_plan(plan: Plan, root: Path, llm: LLM, default_check: str = "", attempts: int = 2) -> tuple[Plan, list[str]]:
+def improve_plan(plan: Plan, root: Path, llm: LLM, default_check: str = "", attempts: int = 3) -> tuple[Plan, list[str]]:
     """Critic improves the plan before approval; never returns a worse plan.
     Критик покращує план перед погодженням; гіршого плану не повертає.
 

@@ -1,0 +1,10 @@
+=== Installing Codex (OpenAI) === 
+
+added 2 packages in 58s
+npm notice
+npm notice New major version of npm available! 11.20.0 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+=== version === 
+codex-cli 0.170.0

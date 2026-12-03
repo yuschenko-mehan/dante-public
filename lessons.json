@@ -1,0 +1,374 @@
+{
+  "lessons": [
+    {
+      "id": "L001",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "cargo",
+        "cleanly",
+        "first",
+        "library",
+        "missing",
+        "plan"
+      ],
+      "mistake": "The project attempted to run standard library-dependent tests on a no_std target without configuring separate test targets.",
+      "rule": "Always separate no_std library code from host-executable test code using conditional compilation or dedicated test crates to avoid linker entry-point conflicts.",
+      "seen": 1
+    },
+    {
+      "id": "L002",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "first",
+        "only",
+        "plan",
+        "read",
+        "sizes",
+        "write"
+      ],
+      "mistake": "The test file began with a Markdown code fence instead of Python code.",
+      "rule": "When writing source files, do not include Markdown fences; emit raw code only.",
+      "seen": 1
+    },
+    {
+      "id": "L003",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "app",
+        "black",
+        "cargo",
+        "first",
+        "rust",
+        "write"
+      ],
+      "mistake": "Test attempted to connect to a non‑running API server, causing a connection refused error.",
+      "rule": "Always mock or start required services before running integration tests to avoid external dependency failures.",
+      "seen": 1
+    },
+    {
+      "id": "L004",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "comments",
+        "contest",
+        "encode",
+        "first",
+        "model",
+        "ukrainian"
+      ],
+      "mistake": "Used non-ASCII characters in a bytes literal, which is not supported in Python.",
+      "rule": "Always use string literals for non-ASCII text and encode them to bytes explicitly using .encode('utf-8') when byte-level data is required.",
+      "seen": 1
+    },
+    {
+      "id": "L005",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "build",
+        "cargo",
+        "comments",
+        "first",
+        "next",
+        "write"
+      ],
+      "mistake": "Test tried to connect to a local server that was not running, causing a ConnectionRefusedError.",
+      "rule": "Always mock external services or start required servers in test setup to avoid real network dependencies.",
+      "seen": 1
+    },
+    {
+      "id": "L006",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "first",
+        "mipsel",
+        "missing",
+        "plan",
+        "read",
+        "sections"
+      ],
+      "mistake": "The test failed because the required 'zig' compiler was not installed in the environment.",
+      "rule": "Tests must gracefully skip or provide informative warnings if external dependencies are missing instead of failing the entire test suite.",
+      "seen": 1
+    },
+    {
+      "id": "L007",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "asm",
+        "first",
+        "only",
+        "plan",
+        "read",
+        "twin"
+      ],
+      "mistake": "The test attempted to delete a locked shared library file and used signed integers for unsigned CRC32 calculations.",
+      "rule": "Always use unsigned types for bitwise operations and ensure file handles are closed before attempting deletion or modification.",
+      "seen": 1
+    },
+    {
+      "id": "L008",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "app",
+        "black",
+        "cargo",
+        "first",
+        "rust",
+        "write"
+      ],
+      "mistake": "The test suite attempted to connect to a server that was not yet running or had failed to start.",
+      "rule": "Ensure integration tests programmatically manage the lifecycle of the service under test, starting it before execution and ensuring it is reachable.",
+      "seen": 1
+    },
+    {
+      "id": "L009",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "cargo",
+        "comments",
+        "contest",
+        "english",
+        "first",
+        "write"
+      ],
+      "mistake": "The test case used a valid JSON object instead of an invalid one, causing the assertion to fail.",
+      "rule": "Always verify that test inputs strictly match the failure conditions defined in the test case requirements.",
+      "seen": 1
+    },
+    {
+      "id": "L010",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "add",
+        "hardware",
+        "method",
+        "module",
+        "next",
+        "only",
+        "plan",
+        "run"
+      ],
+      "mistake": "Incorrect syntax in the test file.",
+      "rule": "Ensure all Python code is valid and follows Python syntax rules.",
+      "seen": 2
+    },
+    {
+      "id": "L011",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "api",
+        "cargo",
+        "comments",
+        "contest",
+        "dante",
+        "first"
+      ],
+      "mistake": "The test suite relied on an external dependency ('requests') that was not installed in the environment.",
+      "rule": "Use only standard library modules for test suites or ensure all dependencies are explicitly declared and installed before running tests.",
+      "seen": 1
+    },
+    {
+      "id": "L012",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "comments",
+        "contest",
+        "encode",
+        "first",
+        "model",
+        "ukrainian"
+      ],
+      "mistake": "Used non-ASCII characters in a bytes literal, which is prohibited in Python.",
+      "rule": "Use string literals for text and encode them to bytes explicitly using .encode('utf-8') when binary data is required.",
+      "seen": 1
+    },
+    {
+      "id": "L013",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "author",
+        "behind",
+        "comments",
+        "first",
+        "offline",
+        "ukrainian"
+      ],
+      "mistake": "Attempted to patch a non‑existent attribute, causing an AttributeError during test setup.",
+      "rule": "Always confirm the target object and attribute exist before patching; use patch.object or correct import path to avoid None targets.",
+      "seen": 1
+    },
+    {
+      "id": "L014",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "app",
+        "black",
+        "button",
+        "cargo",
+        "first",
+        "rust"
+      ],
+      "mistake": "Tests attempted to connect to the API before the server started.",
+      "rule": "Always start the server or use a test fixture before making HTTP requests.",
+      "seen": 1
+    },
+    {
+      "id": "L015",
+      "date": "2026-12-02",
+      "source": "self",
+      "tags": [
+        "actions",
+        "add",
+        "claude",
+        "controller",
+        "first",
+        "write"
+      ],
+      "mistake": "Test patched a non‑existent attribute 'dispatcher' on controller.controller, causing an AttributeError.",
+      "rule": "Always import and expose dependencies explicitly before referencing them in code or tests.",
+      "seen": 1
+    },
+    {
+      "id": "L016",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "behind",
+        "cargo",
+        "crate",
+        "plan",
+        "rust",
+        "steps"
+      ],
+      "mistake": "Cargo.toml feature `ollama` references `next_step/ollama`, but `next_step` is not declared as a dependency, so the manifest fails to parse.",
+      "rule": "Every feature reference in Cargo.toml must point to a dependency that is actually declared in the manifest.",
+      "seen": 1
+    },
+    {
+      "id": "L017",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "library",
+        "only",
+        "plan",
+        "run",
+        "standard",
+        "steps"
+      ],
+      "mistake": "The test file contains invalid syntax with triple backticks.",
+      "rule": "Use standard Python syntax for test files.",
+      "seen": 1
+    },
+    {
+      "id": "L018",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "before",
+        "behind",
+        "cargo",
+        "first",
+        "its",
+        "key"
+      ],
+      "mistake": "The function does not verify that the foreground window is its own before handling each key, leading to spurious pauses and broken input.",
+      "rule": "Always confirm you are in the correct foreground window or terminal before processing any key input.",
+      "seen": 1
+    },
+    {
+      "id": "L019",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "cargo",
+        "cleanly",
+        "first",
+        "library",
+        "missing",
+        "plan"
+      ],
+      "mistake": "Used `checked_add` on a raw pointer, which is unavailable in no_std environments.",
+      "rule": "In no_std code, perform pointer arithmetic with `core::ptr::add` or `offset`, not methods that depend on the standard library.",
+      "seen": 1
+    },
+    {
+      "id": "L020",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "comments",
+        "contest",
+        "english",
+        "first",
+        "model",
+        "ukrainian"
+      ],
+      "mistake": "The test file imported a function name that did not exist in the module.",
+      "rule": "Ensure imported function names exactly match the definitions in the target module to prevent import errors.",
+      "seen": 1
+    },
+    {
+      "id": "L021",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "constraints",
+        "features",
+        "first",
+        "module",
+        "plan",
+        "steps"
+      ],
+      "mistake": "Incorrect use of triple backticks for Python code.",
+      "rule": "Use standard Python syntax without special formatting.",
+      "seen": 1
+    },
+    {
+      "id": "L022",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "cargo",
+        "cleanly",
+        "docs",
+        "first",
+        "library",
+        "missing"
+      ],
+      "mistake": "The code called a nonexistent free function `ptr::add` for pointer arithmetic instead of the inherent method `buf.add(i)`, so the no_std crate failed to compile (E0425/E0463).",
+      "rule": "Verify language/library API names against actual standard library docs, and compile locally before submitting code.",
+      "seen": 1
+    },
+    {
+      "id": "L023",
+      "date": "2026-12-03",
+      "source": "self",
+      "tags": [
+        "comments",
+        "contest",
+        "english",
+        "first",
+        "model",
+        "ukrainian"
+      ],
+      "mistake": "Test setUp raised AttributeError because controller_voice module had no 'Client' attribute referenced by the patch.",
+      "rule": "Verify module exports or imports match test patch targets before starting mocks.",
+      "seen": 1
+    }
+  ]
+}

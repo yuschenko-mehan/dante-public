@@ -1,0 +1,104 @@
+=== 1. Unit tests ===
+............................  + calc/ops.py
+  + main.py
+Files / Файлів: 2; check / перевірка: "C:\Users\Kab212Teacher\AppData\Local\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\python.exe" -m compileall -q .; ok: None
+No such file / Немає файлу: C:\Users\KAB212~1\AppData\Local\Temp\tmptdnjya0r\missing.md
+...................................................................................................................................................................................................................До / Before: завдань 2, розв'язано 1 (50%), з 1-ї спроби 0%, спроб 3.0, час 120 с
+Після / After: завдань 2, розв'язано 2 (100%), з 1-ї спроби 50%, спроб 1.5, час 60 с
+Час на завдання: швидше у 2.0× / time per task 2.0× 
+..............................................................SUCCESS after 1 attempt(s). Files: app.py
+Audit log: C:\Users\KAB212~1\AppData\Local\Temp\tmpnn664ybq\audit\20261201T090919Z-62dc04.jsonl
+...............[1/4] FAIL bad                                      t1               attempts=2 0.51s
+[2/4] OK   good                                     t1               attempts=1 0.24s
+[3/4] N/A  down                                     t1               attempts=1 0.01s
+[4/4] OK   team(bad+good+down)                      t1               attempts=2 0.52s
+
+# DANTE benchmark — bench-20261201-111033.csv
+
+Tasks: 1. N/A = no model answered (rate limit/outage), not counted as failure.
+
+| Config | Solved | Solved % (of measured) | 1st try | Avg attempts (solved) | Avg time s | Tokens out | N/A |
+|---|---|---|---|---|---|---|---|
+| bad | 0/1 | 0% | 0 | - | 0.5 | 14 | 0 |
+| good | 1/1 | 100% | 1 | 1.00 | 0.2 | 7 | 0 |
+| down | 0/0 | - | 0 | - | 0.0 | 0 | 1 |
+| team(bad+good+down) | 1/1 | 100% | 0 | 2.00 | 0.5 | 14 | 0 |
+
+## Per task
+
+| Task | bad | good | down | team(bad+good+down) |
+|---|---|---|---|---|
+| t1 | ✗ | ✓1 | N/A | ✓2 |
+
+✓N = solved on attempt N; ✗ = not solved in all attempts; N/A = no model answered.
+
+.[dry-run] demo project in C:\Users\KAB212~1\AppData\Local\Temp\dante-dry-3zaa8xbu (no model is called)
+SUCCESS after 1 attempt(s). Files: add.py
+Audit log: C:\Users\KAB212~1\AppData\Local\Temp\tmpdztl5ccq\20261201T091034Z-815185.jsonl
+..................................Критик покращує план...
+ЗАУВАЖЕННЯ КРИТИКА:
+  • Додано конкретику до цілі та підсумку
+  • Розбито великий крок на підкроки
+  • Додано кроки створення файлів, написання коду, тестування, документації та обробки помилок
+  • Вказано реальні файли проекту
+  • Додано перевірки, які реально тестують функціональність
+ЦІЛЬ: goal
+ПІДСУМОК: План був надто абстрактним: лише один крок без конкретних дій, файлів чи тестів. Додано деталізований план, який охоплює створення структури проекту, написання коду, тестування, обробку помилок і документацію. Кожен крок має чітку перевірку.
+
+[ ] Крок 1. Визначити вимоги та створити структуру проекту
+      Сформулюйте точну мету програми, створіть каталог проекту, підкаталоги `src`, `tests` і `docs`. Додайте файл `README.md` з описом проекту.
+      Файли: README.md, src/__init__.py, tests/__init__.py, docs/overview.md
+      Перевірка: test -d src && test -d tests && test -f README.md
+[ ] Крок 2. Реалізувати основний функціонал
+      Напишіть головний модуль `src/main.py` з функціями, що виконують заявлену задачу. Додайте типізацію та коментарі.
+      Файли: src/main.py
+      Перевірка: python -m py_compile src/main.py
+[ ] Крок 3. Додати обробку помилок
+      Впровадьте кастомні виключення та перевірки вхідних даних. Переконайтеся, що програма коректно реагує на неправильний ввід.
+      Файли: src/errors.py
+      Перевірка: grep -R "class" src/errors.py
+[ ] Крок 4. Написати юніт‑тести
+      Створіть тестовий файл `tests/test_main.py`, який покриває всі граничні випадки та помилкові сценарії. Використайте `pytest`.
+      Файли: tests/test_main.py
+      Перевірка: pytest --maxfail=1 --disable-warnings
+[ ] Крок 5. Налаштувати CI для автоматичного тестування
+      Додайте файл `.github/workflows/ci.yml`, який запускає `pytest` при кожному пуші.
+      Файли: .github/workflows/ci.yml
+      Перевірка: cat .github/workflows/ci.yml | grep pytest
+[ ] Крок 6. Створити документацію API
+      Опишіть публічні функції у файлі `docs/api.md` та згенеруйте HTML‑документацію за допомогою `mkdocs`.
+      Файли: docs/api.md, mkdocs.yml
+      Перевірка: mkdocs build
+[ ] Крок 7. Підготувати реліз та оновити README
+      Додайте інструкції з встановлення, запуску та приклади використання у `README.md`. Створіть тег релізу в Git.
+      Файли: README.md
+      Перевірка: git tag -l
+ПЛАН ПОГОДЖЕНО. Можна виконувати.
+.........................................................................
+----------------------------------------------------------------------
+Ran 424 tests in 161.216s
+
+OK
+
+=== 2. Window checks ===
+  font in use: OpenGost Type A TT (slanted by DANTE)
+  OK    window opens, version shown
+  OK    asks for project first
+  OK    tests button runs project tests
+  OK    help with hotkeys
+  OK    wallet shows spending
+  OK    global hotkeys registered
+  OK    STOP ends a running job
+  OK    English language
+  OK    approve plan button
+  OK    contrast slider: 0 = darkest, 100 = brightest
+  OK    slider recolours live (log kept)
+  OK    drafting font chosen
+  OK    back to Ukrainian, settings saved
+  OK    models form: add a model in a few clicks
+  OK    models form: key goes to keys.txt only
+  OK    models form: paid model is never pinged
+  OK    github window: status shown, options saved
+  OK    github: no new repository without confirmation
+
+RESULT: ALL PASSED

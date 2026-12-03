@@ -1,0 +1,17 @@
+
+Welcome to Codex [v[90m0.170.0[0m]
+[90mOpenAI's command-line coding agent[0m
+
+Follow these steps to sign in with ChatGPT using device code authorization:
+
+1. Open this link in your browser and sign in to your account
+   [94mhttps://auth.openai.com/codex/device[0m
+
+2. Enter this one-time code [90m(expires in 15 minutes)[0m
+   [94mP2DN-RIPNZ[0m
+
+[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.[0m
+
+Error logging in: device auth timed out after 15 minutes
+Not logged in
+DONE 

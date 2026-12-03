@@ -1,0 +1,30 @@
+﻿DANTE install 2026-11-18T09:57:29
+=== winget ===
+v1.29.380
+=== Git ===
+git already installed
+GIT OK: git version 2.56.0.windows.4
+=== Ollama ===
+installing Ollama...
+Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.
+Downloading https://github.com/ollama/ollama/releases/download/v0.40.16/OllamaSetup.exe
+Successfully verified installer hash
+Starting package install...
+Successfully installed
+OLLAMA OK: Warning: client version is 0.40.16
+=== Ollama server ===
+server OK, version 0.40.16
+=== Model ===
+pulling qwen2.5-coder:3b ...
+writing manifest [K
+success [K[?25h[?2026l
+installed models:
+NAME                ID              SIZE      MODIFIED               
+qwen2.5-coder:3b    f72c60cabf62    1.9 GB    Less than a second ago    
+
+MODEL OK: qwen2.5-coder:3b
+=== Quick test (local, offline) ===
+answer: OK  time_s=12.5
+=== Disk C after ===
+free_GB=52
+DONE

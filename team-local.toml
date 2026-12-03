@@ -1,0 +1,17 @@
+# Local team: models on THIS PC via Ollama (offline, free, no daily limits; loads CPU/GPU). Claude, 01.12.2026
+# Локальна бригада: моделі на цьому ПК (без інтернету й денних лімітів; навантажує процесор і відеокарту).
+# "fallback": the first model is always used first; added hub models are only a reserve.
+# "fallback": спершу завжди перша модель; моделі з вікна «Моделі» — лише запас.
+strategy = "fallback"
+max_tokens = 8192
+max_fix_attempts = 3
+solo_attempts = 2
+order = ["local-7b", "local"]
+
+[providers.local-7b]
+backup = false
+max_tokens = 8192
+
+[providers.local]
+backup = false
+max_tokens = 8192
