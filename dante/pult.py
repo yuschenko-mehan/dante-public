@@ -19,6 +19,16 @@ def load_job(path: Path, base: Path) -> dict:
         raise ValueError("Job must be a JSON object")
 
     kind = data.get("kind")
+    if kind is not None:
+        kind = str(kind).lower().strip()
+    else:
+        if "args" in data:
+            kind = "dante"
+        elif "command" in data:
+            kind = "cmd"
+        else:
+            kind = ""
+
     if kind not in ("dante", "cmd"):
         raise ValueError(f"Unknown or missing kind: {kind}")
 
@@ -27,12 +37,19 @@ def load_job(path: Path, base: Path) -> dict:
         if "args" not in data:
             raise ValueError("dante job requires 'args' field")
         args = data["args"]
-        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        if not isinstance(args, list):
+            raise ValueError("dante job requires 'args' list of strings")
+        try:
+            args = [str(a) if not isinstance(a, str) else a for a in args]
+        except Exception:
             raise ValueError("dante job requires 'args' list of strings")
         command = ""
     else:  # cmd
         command = data.get("command")
-        if not isinstance(command, str) or not command.strip():
+        if command is None or (not isinstance(command, str) and not isinstance(command, (int, float))):
+            raise ValueError("cmd job requires non-empty 'command' string")
+        command = str(command).strip()
+        if not command:
             raise ValueError("cmd job requires non-empty 'command' string")
         args = []
 
@@ -40,11 +57,14 @@ def load_job(path: Path, base: Path) -> dict:
     cwd_val = data.get("cwd")
     base_resolved = base.resolve()
     if cwd_val is not None:
-        cwd_path = Path(cwd_val)
-        if cwd_path.is_absolute():
-            resolved_cwd = cwd_path.resolve()
-        else:
-            resolved_cwd = (base_resolved / cwd_path).resolve()
+        try:
+            cwd_path = Path(cwd_val)
+            if cwd_path.is_absolute():
+                resolved_cwd = cwd_path.resolve()
+            else:
+                resolved_cwd = (base_resolved / cwd_path).resolve()
+        except Exception:
+            resolved_cwd = (base_resolved / "dante").resolve()
     else:
         resolved_cwd = (base_resolved / "dante").resolve()
 
@@ -55,7 +75,12 @@ def load_job(path: Path, base: Path) -> dict:
 
     # timeout handling
     timeout = data.get("timeout", 900)
-    if not isinstance(timeout, int) or not (1 <= timeout <= 7200):
+    try:
+        timeout = int(timeout)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid timeout: {data.get('timeout')}")
+
+    if not (1 <= timeout <= 7200):
         raise ValueError(f"Invalid timeout: {timeout}")
 
     return {

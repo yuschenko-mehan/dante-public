@@ -132,7 +132,7 @@ class Slider:
             x = x_from_value(v, w)
             c.create_line(x, mid + 6, x, mid + (11 if v % 50 == 0 else 8), fill=P["FG2"])
         x = x_from_value(self.value, w)
-        c.create_rectangle(x - 5, 3, x + 5, h - 3, fill=PS_YELLOW, outline=P["BG"])  # block «cursor» like PowerShell
+        c.create_rectangle(x - 5, 3, x + 5, h - 3, fill=P["CMD"], outline=P["BG"])  # block «cursor», theme-aware so it shows on white too
         if self.label is not None:
             self.label.configure(text=f"{self.value}%")
 
@@ -566,7 +566,7 @@ class DanteWindow:
         self.log.tag_configure("ok", foreground=P["OK"])
         self.log.tag_configure("bad", foreground=P["ERR"])
         self.log.tag_configure("head", foreground=P["ACCENT"])
-        self.log.tag_configure("cmd", foreground=PS_YELLOW)  # like a command typed in PowerShell
+        self.log.tag_configure("cmd", foreground=P["CMD"])  # theme-aware: pale gold at night, dark amber by day (readable on white)
 
     def change_contrast(self, value: int) -> None:
         """Live: ttk styles and every registered tk widget get the new colours — no rebuild, no flicker."""

@@ -76,6 +76,7 @@ def palette(level: int) -> dict[str, str]:
         "WARN": CAMPBELL["yellow"],
         "ERR": CAMPBELL["red"],
         "OK": CAMPBELL["green"],
+        "CMD": CAMPBELL["yellow"],   # command echo: pale gold, readable on the dark log
     }
 
 
@@ -99,6 +100,7 @@ def day_palette(level: int) -> dict[str, str]:
         "WARN": d["warning"],
         "ERR": d["error"],
         "OK": d["success"],
+        "CMD": "#8a5a00",   # command echo: dark amber, clearly readable on the white day log
     }
 
 

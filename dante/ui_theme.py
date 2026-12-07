@@ -42,7 +42,7 @@ _DAY_PALETTE = {
     "error": "#b3261e",
     "on_error": "#ffffff",
     "success": "#146c43",
-    "warning": "#b08800",
+    "warning": "#8a6d00",
     "danger_btn": "#b3261e",
     "on_danger_btn": "#ffffff",
 }
