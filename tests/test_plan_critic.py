@@ -52,7 +52,7 @@ class PlanCritic(unittest.TestCase):
 
     def test_garbage_keeps_original(self):
         p = _plan()
-        new, changes = improve_plan(p, self.root, FakeLLM(["ні", "знову ні"]))
+        new, changes = improve_plan(p, self.root, FakeLLM(["ні", "знову ні", "ще ні"]))  # 3 garbage answers = improve_plan's 3 attempts / 3 спроби
         self.assertIs(new, p)
         self.assertIn("непридатна", changes[0])
 

@@ -77,18 +77,20 @@ DEFAULT_PROVIDERS: tuple[Provider, ...] = (
     # Individual free models on OpenRouter (all share one OpenRouter key and its daily free limit):
     Provider("gemma", "https://openrouter.ai/api/v1", "google/gemma-4-31b-it:free", "OPENROUTER_API_KEY"),
     Provider("nemotron", "https://openrouter.ai/api/v1", "nvidia/nemotron-3-ultra-550b-a55b:free", "OPENROUTER_API_KEY"),
-    Provider("ernie", "https://openrouter.ai/api/v1", "baidu/ernie-5.5-flash-preview:free", "OPENROUTER_API_KEY"),
+    # EN: free ernie retired 2026-12-07 (OpenRouter 404 -> paid slug only); marked paid + removed from default order.
+    # UA: безкоштовний ernie прибрано (лише платний slug); позначено paid і прибрано з ротації.
+    Provider("ernie", "https://openrouter.ai/api/v1", "baidu/ernie-5.5-flash-preview", "OPENROUTER_API_KEY", paid=True),
     Provider("north-code", "https://openrouter.ai/api/v1", "cohere/north-mini-code:free", "OPENROUTER_API_KEY"),
     # More free tiers (18.11.2026). Free = no card on the account; when a free quota ends the
     # provider answers 402/"insufficient balance" and DANTE switches it off for the run (wallet rule).
     Provider("nvidia", "https://integrate.api.nvidia.com/v1", "meta/llama-3.3-70b-instruct", "NVIDIA_API_KEY"),
-    Provider("glm", "https://api.z.ai/api/paas/v4", "glm-4.7-flash", "ZAI_API_KEY"),
+    Provider("glm", "https://api.z.ai/api/paas/v4", "glm-5.3-flash", "ZAI_API_KEY"),  # flash tier (glm-4.7-flash retired, 2026-12-07)
     Provider("siliconflow", "https://api.siliconflow.com/v1", "Qwen/Qwen2.5-Coder-32B-Instruct", "SILICONFLOW_API_KEY"),
-    Provider("deepseek", "https://api.deepseek.com/v1", "deepseek-chat", "DEEPSEEK_API_KEY"),
+    Provider("deepseek", "https://api.deepseek.com/v1", "deepseek-flash", "DEEPSEEK_API_KEY"),  # deepseek-chat renamed (2026-12-07)
     Provider("plamo", "https://api.platform.preferredai.jp/v1", "plamo-3.0-prime", "PLAMO_API_KEY"),
     # Local model on this PC via Ollama: free, works offline; BACKUP only (slower, weaker on a 2 GB GPU).
     Provider("local", "http://127.0.0.1:11434/v1", "qwen2.5-coder:3b", "", needs_key=False, backup=True, max_tokens=2000),
-    Provider("local-7b", "http://127.0.0.1:11434/v1", "dante-coder-7b", "", needs_key=False, backup=True, max_tokens=2000),  # stronger, slower (5.7 tok/s on the author's PC)
+    Provider("local-7b", "http://127.0.0.1:11434/v1", "dante-coder-7b:latest", "", needs_key=False, backup=True, max_tokens=2000),  # Ollama tag has :latest (2026-12-07)
 )
 
 
@@ -98,7 +100,7 @@ class Settings:
     # Order in which models are used. Providers without a key are skipped.
     order: tuple[str, ...] = (
         "gemini", "groq", "nvidia", "glm", "qwen-groq", "deepseek", "siliconflow",
-        "nemotron", "gemma", "ernie", "north-code", "plamo",
+        "nemotron", "gemma", "north-code", "plamo",  # ernie removed: free variant retired, paid-only now
         "qwen", "claude", "mistral", "openrouter", "local", "local-7b",
     )
     # "rotate": each new attempt goes to the next model (a fresh pair of eyes on the error).
@@ -120,6 +122,11 @@ class Settings:
     # Plans longer than this run STEP BY STEP (each step its own mini-mission). / Довші плани — покроково.
     plan_inline_steps: int = 5
     command_timeout_s: int = 300
+
+    # New subsystems (2026-12-08): default OFF so behaviour is unchanged until enabled in dante.toml.
+    # Нові підсистеми: типово ВИМКНЕНО — поведінка не змінюється, доки не ввімкнути в dante.toml.
+    critic_panel: bool = False   # loop._review: 3-critic panel (median>=8 or 2-of-3), not one critic / панель 3 критиків
+    council: bool = False        # loop.run_task: short council before the first attempt / нарада перед спробою
 
     # Money (see wallet.py). Paid models are never used unless allow_paid = true AND the
     # author confirms the estimated cost twice. Limits in USD; 0 = nothing may be spent.

@@ -166,6 +166,20 @@ def _cmd_gui(args: argparse.Namespace) -> int:
     return gui_main()
 
 
+def _cmd_console(args: argparse.Namespace) -> int:
+    # EN: the single interactive terminal (talk / status / build). / UA: єдиний термінал.
+    from dante.console import main as console_main
+
+    return console_main()
+
+
+def _cmd_web(args: argparse.Namespace) -> int:
+    # EN: the single local web form (chat / status / build) on 127.0.0.1. / UA: єдина веб-форма.
+    from dante.webform import main as web_main
+
+    return web_main()
+
+
 def _cmd_undo(args: argparse.Namespace) -> int:
     from dante import gitutil
 
@@ -460,6 +474,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.set_defaults(func=_cmd_approve)
 
     sub.add_parser("gui", help="open the DANTE window (buttons, hotkeys, STOP)").set_defaults(func=_cmd_gui)
+    sub.add_parser("console", help="single interactive terminal: talk, status, build / єдиний термінал").set_defaults(func=_cmd_console)
+    sub.add_parser("web", help="single local web form (Win11 look) on 127.0.0.1 / єдина веб-форма").set_defaults(func=_cmd_web)
     sub.add_parser("setup", help="look at this PC and show what to install / connect (free)").set_defaults(
         func=lambda a: __import__("dante.setup_plan", fromlist=["main"]).main())
     sub.add_parser("fonts", help="find / get the drafting font for the window (free)").set_defaults(

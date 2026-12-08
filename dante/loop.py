@@ -86,8 +86,31 @@ def _learn(llm, task: str, first_failure: str, path, audit) -> None:
 CRITIC_SYSTEM = "You are a strict code reviewer. Answer ONLY with JSON."
 
 
-def _review(llm, task, ws, touched, audit, res) -> None:
-    """Critic: score the passing solution / Критик: оцінити рішення, що пройшло тести."""
+def _panel_llms(settings, fallback, k: int = 3):
+    """Up to k critic/advisor models, LOCAL first, FREE only (never paid). / До k моделей, локальні перші, без платних."""
+    from dante.llm import OpenAICompatibleLLM
+    locals_, clouds = [], []
+    try:
+        for p in settings.active_providers():
+            if p.paid:
+                continue
+            if p.base_url.startswith(("http://127.0.0.1", "http://localhost")):
+                locals_.append(OpenAICompatibleLLM(p, settings))
+            else:
+                clouds.append(OpenAICompatibleLLM(p, settings))
+    except Exception:
+        pass
+    llms = (locals_ + clouds)[:k]
+    if not llms and fallback is not None:
+        llms = [fallback]
+    return llms
+
+
+def _review(llm, task, ws, touched, audit, res, settings=None) -> None:
+    """Critic: score the passing solution. With settings.critic_panel -> a 3-critic panel
+    (median>=8 or 2-of-3), else a single critic. Tests already gate; this only advises.
+    Критик оцінює рішення, що пройшло тести. З settings.critic_panel — панель 3 критиків; інакше один.
+    Тести вже є гейтом; це лише порада."""
     from dante import critic as C
     try:
         parts = []
@@ -99,6 +122,13 @@ def _review(llm, task, ws, touched, audit, res) -> None:
         if len(code) > 24000:   # show the end of every file too: keep head and tail / показати і кінець файлу
             code = code[:16000] + "\n... [middle skipped for length / середину пропущено] ...\n" + code[-8000:]
         note = ("\nNOTE: the tests already PASS. Judge quality only; a skipped middle is a display limit, not missing code.\n")
+        if settings is not None and getattr(settings, "critic_panel", False):
+            from dante import critic_panel as CP
+            out = CP.review(task + note, code, _panel_llms(settings, llm))
+            res.critic_score, res.critic_issues, res.critic_passed = out["median"], out["issues"], out["passed"]
+            audit.log("critic_panel", scores=out["scores"], median=out["median"],
+                      passed=out["passed"], issues=out["issues"])
+            return
         resp = llm.complete(CRITIC_SYSTEM, C.critic_prompt(task + note, code))
         review = C.parse_critic(resp.content)
         res.critic_score, res.critic_issues = review["score"], review["issues"]
@@ -163,6 +193,7 @@ class LoopResult:
     llm_failed: bool = False  # True if the run ended because no model answered
     critic_score: float | None = None
     critic_issues: list[str] = field(default_factory=list)
+    critic_passed: bool | None = None  # 3-critic panel verdict (tests stay the hard gate) / вердикт панелі
 
 
 def run_task(
@@ -209,6 +240,17 @@ def run_task(
             audit.log("mission_plan", steps=mp.steps)
     if lesson:
         audit.log("academy_lesson", lesson=lesson)
+    # Council (нарада): a short cross-check of the approach by a few models before the first attempt.
+    # Нарада: кілька моделей коротко звіряють підхід перед першою спробою. Порадно, за прапорцем.
+    council_text = ""
+    if getattr(settings, "council", False):
+        try:
+            from dante import council as Co
+            council_text = Co.deliberate(task, _panel_llms(settings, llm))
+            if council_text:
+                audit.log("council", note=council_text[:500])
+        except Exception:
+            council_text = ""
 
     started = time.monotonic()
     for attempt in range(1, settings.max_fix_attempts + 1):
@@ -222,6 +264,8 @@ def run_task(
             prompt += f"\nACADEMY LESSON:\n{lesson}\n"
         if plan_text:
             prompt += f"\n{plan_text}\n"
+        if council_text:
+            prompt += f"\nНАРАДА (стислий спільний план / council plan):\n{council_text}\n"
         if map_text:
             prompt += f"\n{map_text}\n"
         if read_only_files:
@@ -293,7 +337,7 @@ def run_task(
                 _learn(llm, task, first_failure, lessons_path, audit)
             res = LoopResult(True, attempt, touched, last_run, None, models, tokens[0], tokens[1])
             if critic:
-                _review(llm, task, ws, touched, audit, res)
+                _review(llm, task, ws, touched, audit, res, settings)
             return res
         feedback = last_run.output
         first_failure = first_failure or feedback
@@ -370,6 +414,6 @@ def run_mission(task, test_command, ws, llm, settings, audit, step_check=None, *
     if result and result.success:
         result.files = list(collected_files)
         if want_critic:
-            _review(llm, task, ws, result.files, audit, result)
+            _review(llm, task, ws, result.files, audit, result, settings)
 
     return result
