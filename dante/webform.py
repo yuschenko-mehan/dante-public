@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HOST = "127.0.0.1"
-PORTS = [48080, 48081, 48082, 48083, 48084]  # 47951 is held by a stuck process; use a fresh range
+PORTS = [48100, 48101, 48102, 48103, 48104]  # EN: 47951+48080 held by stuck zombie pythonw; fresh range / UA: 47951 і 48080 тримають залиплі процеси — беремо чистий діапазон
 D = Path(r"C:\DANTE")
 INBOX, OUTBOX, FIXES = D / "inbox", D / "outbox", D / "master" / "fixes"
 UPLOAD_DIR = INBOX / "files"
@@ -66,6 +66,15 @@ def _age(path: Path) -> str:
     return f"{int(secs // 3600)} год тому"
 
 
+def _archant_paused() -> bool:
+    # EN: is this node withholding resources from the Archant? / UA: чи вузол на паузі підтримки Арханта?
+    try:
+        from dante import archant
+        return archant.paused()
+    except Exception:
+        return False
+
+
 def status_data() -> dict:
     hb = OUTBOX / "pult.heartbeat"
     try:
@@ -90,14 +99,17 @@ def status_data() -> dict:
         "released": (OUTBOX / "release-published.flag").exists(),
         "heartbeat": _age(hb),
         "activity": activity,
+        "archant_paused": _archant_paused(),
     }
 
 
 DEFAULT_FOR_YOU = (
+    "• Коли зручно — перезавантаж ПК: один залиплий старий процес тримає порт 48080 і не вбивається "
+    "без прав адміна. Поки що це не заважає — веб працює на чистому порту (див. адресу у вікні).\n"
     "• Флешку з ключами на робочий ПК — для хмарних моделей на ноуті (Князь).\n"
     "• Запустити C:\\DANTE\\INSTALL-DANTE-SELFHEAL.cmd від адміністратора — закріпити самолікування.\n"
     "• Відновити повний набір bench\\tasks (зараз міряється лише 1 задача 'add').\n"
-    "• Підтвердити, якщо потрібні платні моделі — вони вимкнені за замовчуванням."
+    "• Підтвердити, якщо потрібні платні моделі (MiniMax та ін.) — вони вимкнені за замовчуванням."
 )
 
 
@@ -112,6 +124,7 @@ def reports_data() -> dict:
                    if (OUTBOX / "release-published.flag").exists() else "Реліз ще не публікувався автопілотом.",
         "train": _read(train[-1], 1200) if train else "Навчання ще не лишило логів.",
         "beam": _read(OUTBOX / "dante-promin.md", 3000) or "Проміня ще немає.",
+        "testers": _read(OUTBOX / "testers-report.md", 2500) or "Тестувальники ще не лишили звіту.",
         "for_you": _first([D / "controller" / "for-author.md", D / "controller" / "for-claude.md"]) or DEFAULT_FOR_YOU,
     }
 
@@ -176,9 +189,11 @@ a{color:var(--accent)}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);margin-right:5px;animation:pulse 1.6s infinite}.dot.off{background:var(--warn);animation:none}
 @keyframes pulse{0%{opacity:1}50%{opacity:.25}100%{opacity:1}}
 .act{display:flex;gap:14px;flex-wrap:wrap}.act span{font-size:13px}
+.arch{background:#8a6d00}.arch.paused{background:var(--warn)}
 </style></head><body><div class="wrap">
 <h1>Данте</h1><p class="sub">Дружній пульт · локально · пиши запит (Enter) або кинь файл</p>
 <div class="bar" id="bar">завантаження…</div>
+<div class="row" style="margin-top:10px"><button id="arch" class="arch" onclick="toggleArchant()">…</button><span class="sub" id="archinfo" style="align-self:center"></span></div>
 <div class="chat" id="chat"></div>
 <div class="row"><textarea id="in" placeholder="Напиши Данте… (Enter — надіслати)"></textarea><button onclick="send()">Надіслати</button></div>
 <div id="drop">📎 Кинь сюди файл (зображення — опише зором; текст — покаже вміст) або клікни</div>
@@ -190,23 +205,30 @@ a{color:var(--accent)}
   <div class="card"><h3>🛡️ Комендант</h3><pre id="commandant">…</pre></div>
   <div class="card"><h3>🚀 Реліз</h3><pre id="release">…</pre></div>
   <div class="card"><h3>🎓 Навчання</h3><pre id="train">…</pre></div>
+  <div class="card full"><h3>🧪 Тестувальники</h3><pre id="testers">…</pre></div>
   <div class="card full"><h3>🔧 Квитки Майстра</h3><pre id="tickets">…</pre></div>
   <div class="card full"><h3>🌅 Ранковий промінь</h3><pre id="beam">…</pre></div>
 </div></div><script>
 const chat=document.getElementById('chat'),inp=document.getElementById('in'),drop=document.getElementById('drop'),file=document.getElementById('file');
 function add(t,w){const d=document.createElement('div');d.className='msg '+(w||'d');d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
-async function send(){const m=inp.value.trim();if(!m)return;inp.value='';add(m,'me');const x=add('Керманич думає…','d');
- try{const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg:m})});x.textContent=(await r.json()).answer||'(порожньо)';}catch(e){x.textContent='Помилка: '+e;}}
+async function send(){const m=inp.value.trim();if(!m)return;const saved=inp.value;inp.value='';add(m,'me');const x=add('Керманич думає…','d');
+ try{const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg:m})});x.textContent=(await r.json()).answer||'(порожньо)';}catch(e){x.textContent='Помилка: '+e;inp.value=saved;}}
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
 function upload(f){if(!f)return;const fr=new FileReader();add('⬆ '+f.name,'me');const x=add('Читаю файл…','d');
  fr.onload=async()=>{try{const r=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,data:fr.result})});x.textContent=(await r.json()).note||'готово';}catch(e){x.textContent='Помилка: '+e;}};fr.readAsDataURL(f);}
 drop.onclick=()=>file.click();file.onchange=e=>upload(e.target.files[0]);
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('hot');};drop.ondragleave=()=>drop.classList.remove('hot');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('hot');upload(e.dataTransfer.files[0]);};
+let archPaused=false;
+function renderArch(){const b=document.getElementById('arch'),i=document.getElementById('archinfo');
+ if(archPaused){b.textContent='▶ Відновити підтримку арханта';b.classList.add('paused');i.textContent='Пауза: важкі фонові процеси зупинені — батарея береться. Данте й чат працюють.';}
+ else{b.textContent='⏸ Призупинити підтримку арханта';b.classList.remove('paused');i.textContent='Підтримка увімкнена. Натисни, щоб зупинити віддачу ресурсів (економія батареї).';}}
+async function toggleArchant(){try{const r=await fetch('/api/archant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paused:!archPaused})});archPaused=(await r.json()).paused;renderArch();}catch(e){}}
 async function refresh(){try{const j=await(await fetch('/api/status')).json();
+ archPaused=!!j.archant_paused;renderArch();
  document.getElementById('bar').innerHTML='<span class="pill '+(j.engine=='живий'?'ok':'warn')+'"><span class="dot'+(j.engine=='живий'?'':' off')+'"></span>рушій: '+j.engine+'</span><span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span><span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+'/'+j.tickets_closed+'</span><span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубл.':'—')+'</span>';
  if(j.activity){document.getElementById('activity').innerHTML=Object.entries(j.activity).map(([k,v])=>'<span><b>'+k+':</b> '+v+'</span>').join('');}}catch(e){}
- try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam'])if(document.getElementById(k))document.getElementById(k).textContent=r[k]||'—';
+ try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam','testers'])if(document.getElementById(k))document.getElementById(k).textContent=r[k]||'—';
   const t=await(await fetch('/api/tickets')).json();document.getElementById('tickets').textContent=(t.items||[]).join('\n')||'Відкритих квитків немає.';}catch(e){}}
 add('Данте тут. Став запит, кинь файл або дивись звіти нижче.','d');refresh();setInterval(refresh,15000);
 </script></body></html>"""
@@ -254,6 +276,15 @@ class H(BaseHTTPRequestHandler):
                 self._json({"note": save_upload(str(data.get("name", "")), str(data.get("data", "")))})
             except Exception as e:
                 self._json({"note": f"Помилка завантаження: {e}"}, 200)
+        elif self.path == "/api/archant":
+            # EN: ON/OFF switch for this node's support of the Archant (saves laptop battery).
+            # UA: вимикач підтримки Арханта цим вузлом (береже батарею ноута).
+            try:
+                from dante import archant
+                st = archant.set_paused(bool(data.get("paused", False)), "веб-кнопка / web button")
+                self._json({"paused": bool(st.get("paused", False))})
+            except Exception as e:
+                self._json({"paused": False, "error": str(e)})
         else:
             self._send(404, b"not found", "text/plain")
 
