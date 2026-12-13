@@ -1,27 +1,35 @@
 """
-webform.py — DANTE's single friendly web dashboard (Win11 look): chat + status + reports.
-webform.py — єдиний дружній веб-дашборд Данте (стиль Win11): чат + стан + звіти.
+webform.py — DANTE's single friendly web dashboard (Win11): chat + status + reports + file drop.
+webform.py — єдиний дружній веб-дашборд Данте (Win11): чат + стан + звіти + закидання файлів.
 
-EN: ONE local page (127.0.0.1, no token — never leaves this PC). Talk to Kermanych, see live
-    status, Master tickets, the Publicist, the Commandant, the Release state, training, and a
-    clear "what we need from you" panel.
-UA: ОДНА локальна сторінка (127.0.0.1, без токена — нікуди з ПК). Розмова з Керманичем, живий
-    стан, квитки Майстра, Публіцист, Комендант, стан Релізу, навчання і панель «що від тебе треба».
+EN: ONE local page (127.0.0.1, no token). Talk to Kermanych, see live status, Master tickets,
+    Publicist, Commandant, Release, training, "what we need from you", and DROP A FILE: images are
+    described by the vision model (reader-with-eyes), text files show their first lines.
+UA: ОДНА локальна сторінка (127.0.0.1, без токена). Розмова з Керманичем, стан, квитки Майстра,
+    Публіцист, Комендант, Реліз, навчання, «що від тебе треба», і ЗАКИДАННЯ ФАЙЛУ: зображення
+    описує модель зору (читач-з-очима), текстові — показують перші рядки.
 
-Safety / Безпека: local only; never money/passwords/email/deletion; build jobs are queued for the
-    engine (critic+tests gate). Локально; ніколи гроші/паролі/пошта/видалення; збірки — у чергу.
+Port auto-fallback (47951..47955) so a stuck port never blocks the dashboard; the chosen port is
+written to outbox/web-port.txt for the launcher. / Автофолбек порту; обраний порт — у web-port.txt.
+
+Safety: local only; never money/passwords/email/deletion. / Локально; ніколи гроші/паролі/пошта/видалення.
 """
 from __future__ import annotations
 
+import base64
 import json
+import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-HOST, PORT = "127.0.0.1", 47951
+HOST = "127.0.0.1"
+PORTS = [48080, 48081, 48082, 48083, 48084]  # 47951 is held by a stuck process; use a fresh range
 D = Path(r"C:\DANTE")
 INBOX, OUTBOX, FIXES = D / "inbox", D / "outbox", D / "master" / "fixes"
+UPLOAD_DIR = INBOX / "files"
 REPO_URL = "https://github.com/yuschenko-mehan/dante-public"
+MAX_UPLOAD = 12 * 1024 * 1024
 
 
 def _read(p: Path, limit: int = 4000) -> str:
@@ -64,6 +72,14 @@ def status_data() -> dict:
         alive = (time.time() - hb.stat().st_mtime) < 180
     except Exception:
         alive = False
+    tr = sorted(OUTBOX.glob("zz-train-*.txt"), key=lambda x: x.stat().st_mtime) if OUTBOX.exists() else []
+    activity = {
+        "Навчання": _age(tr[-1]) if tr else "—",
+        "Публіцист": _age(OUTBOX / "publicist-report.md") if (OUTBOX / "publicist-report.md").exists() else "—",
+        "Комендант": _age(OUTBOX / "commandant-report.md") if (OUTBOX / "commandant-report.md").exists() else "—",
+        "Майстер": _age(FIXES.parent / "seen.json") if (FIXES.parent / "seen.json").exists() else "—",
+        "Keepalive": _age(OUTBOX / "keepalive.log") if (OUTBOX / "keepalive.log").exists() else "—",
+    }
     return {
         "engine": "живий" if alive else "мовчить",
         "net": (_read(OUTBOX / "net.status", 40).strip() or "?"),
@@ -71,35 +87,33 @@ def status_data() -> dict:
         "running": _count(OUTBOX, ".running"),
         "tickets_open": _count(FIXES, ".md"),
         "tickets_closed": _count(FIXES / "closed", ".md"),
-        "released": (FIXES.parent / ".." / "outbox" / "release-published.flag").exists()
-                    or (OUTBOX / "release-published.flag").exists(),
+        "released": (OUTBOX / "release-published.flag").exists(),
         "heartbeat": _age(hb),
+        "activity": activity,
     }
+
+
+DEFAULT_FOR_YOU = (
+    "• Флешку з ключами на робочий ПК — для хмарних моделей на ноуті (Князь).\n"
+    "• Запустити C:\\DANTE\\INSTALL-DANTE-SELFHEAL.cmd від адміністратора — закріпити самолікування.\n"
+    "• Відновити повний набір bench\\tasks (зараз міряється лише 1 задача 'add').\n"
+    "• Підтвердити, якщо потрібні платні моделі — вони вимкнені за замовчуванням."
+)
 
 
 def reports_data() -> dict:
     train = sorted(OUTBOX.glob("zz-train-*.txt"), key=lambda p: p.stat().st_mtime) if OUTBOX.exists() else []
     return {
-        "publicist": _first([D / "proby" / "publicist" / "publicist-report.md",
-                             OUTBOX / "publicist-report.md"]) or "Публіцист ще не лишив звіту.",
-        "commandant": _first([OUTBOX / "commandant-report.md",
-                              D / "proby" / "commandant-report.md"]) or "Комендант ще не лишив звіту.",
-        "release": (f"Опубліковано: {REPO_URL}\n" + _read(OUTBOX / "release-autopilot.log", 600)
-                    if (OUTBOX / "release-published.flag").exists()
-                    else "Реліз ще не публікувався автопілотом."),
-        "train": (_read(train[-1], 1200) if train else "Навчання ще не лишило логів."),
+        "publicist": _first([D / "proby" / "publicist" / "publicist-report.md", OUTBOX / "publicist-report.md"])
+                     or "Публіцист ще не лишив звіту.",
+        "commandant": _first([OUTBOX / "commandant-report.md", D / "proby" / "commandant-report.md"])
+                      or "Комендант ще не лишив звіту.",
+        "release": (f"Опубліковано: {REPO_URL}\n" + _read(OUTBOX / "release-autopilot.log", 600))
+                   if (OUTBOX / "release-published.flag").exists() else "Реліз ще не публікувався автопілотом.",
+        "train": _read(train[-1], 1200) if train else "Навчання ще не лишило логів.",
         "beam": _read(OUTBOX / "dante-promin.md", 3000) or "Проміня ще немає.",
-        "for_you": _first([D / "controller" / "for-author.md", D / "controller" / "for-claude.md"])
-                   or DEFAULT_FOR_YOU,
+        "for_you": _first([D / "controller" / "for-author.md", D / "controller" / "for-claude.md"]) or DEFAULT_FOR_YOU,
     }
-
-
-DEFAULT_FOR_YOU = (
-    "• Флешку з ключами принести на робочий ПК — для хмарних моделей на ноуті (Князь).\n"
-    "• Запустити C:\\DANTE\\INSTALL-DANTE-SELFHEAL.cmd від адміністратора — закріпити самолікування.\n"
-    "• Відновити повний набір bench\\tasks (зараз міряється лише 1 задача 'add').\n"
-    "• Підтвердити, якщо потрібні платні моделі (ernie/інші) — вони вимкнені за замовчуванням."
-)
 
 
 def tickets_list(n=14):
@@ -107,11 +121,6 @@ def tickets_list(n=14):
         return [p.name for p in sorted(FIXES.glob("*.md"))[-n:]]
     except Exception:
         return []
-
-
-def _queue(name, command, lane="build", timeout=5400):
-    job = {"kind": "cmd", "lane": lane, "owner": "webform", "timeout": timeout, "command": command}
-    (INBOX / name).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
 
 
 def ask_kermanych(msg: str) -> str:
@@ -122,16 +131,29 @@ def ask_kermanych(msg: str) -> str:
         return f"Керманич недоступний / unavailable: {e}"
 
 
-def queue_build(folder: str, goal: str) -> str:
-    if not folder or not goal or not Path(folder).is_dir():
-        raise ValueError("Потрібні дійсна папка і ціль / need a valid folder and a goal")
-    g = goal.replace('"', "'")
-    command = (f'set PYTHONPATH=C:\\DANTE\\dante && cd /d C:\\DANTE\\dante && '
-               f'python -m dante plan --project "{folder}" --goal "{g}" --yes && '
-               f'python -m dante do --project "{folder}"')
-    name = time.strftime("zc-build-%Y%m%d-%H%M%S.json")
-    _queue(name, command)
-    return name
+def save_upload(name: str, data: str) -> str:
+    """EN: save a dropped file; image -> vision describe, text -> first lines. / UA: зберегти файл; зобр.->зір, текст->рядки."""
+    safe = (re.sub(r"[^A-Za-z0-9._-]", "_", name or "file")[:80]) or "file"
+    raw = base64.b64decode((data or "").split(",")[-1])
+    if len(raw) > MAX_UPLOAD:
+        return f"Файл завеликий (> {MAX_UPLOAD // (1024*1024)} МБ)."
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    dest = UPLOAD_DIR / (time.strftime("%Y%m%d-%H%M%S-") + safe)
+    dest.write_bytes(raw)
+    note = f"Збережено: {dest}"
+    low = safe.lower()
+    if low.endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")):
+        try:  # EN: reader-with-eyes / UA: читач-з-очима
+            from dante.vision import look
+            note += "\n\n👁️ Зір:\n" + look(str(dest), "Опиши стисло, що на зображенні; якщо є текст — наведи його.")
+        except Exception as e:
+            note += f"\n(зір недоступний: {e})"
+    elif low.endswith((".txt", ".md", ".py", ".json", ".csv", ".html", ".toml", ".cfg", ".ini", ".log", ".yaml", ".yml")):
+        try:
+            note += "\n\nПерші рядки:\n" + dest.read_text(encoding="utf-8", errors="replace")[:1500]
+        except Exception:
+            pass
+    return note
 
 
 PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
@@ -139,30 +161,30 @@ PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 :root{--bg:#f3f3f3;--card:#fff;--ink:#1b1b1b;--sub:#5b5b5b;--accent:#0067c0;--line:#e5e5e5;--me:#d8ecff;--ok:#0f7b0f;--warn:#b10e1c}
 @media(prefers-color-scheme:dark){:root{--bg:#1f1f1f;--card:#2b2b2b;--ink:#f3f3f3;--sub:#b5b5b5;--accent:#4cc2ff;--line:#3a3a3a;--me:#1f3a52;--ok:#6ccb5f;--warn:#ff99a4}}
 *{box-sizing:border-box}body{margin:0;font-family:'Segoe UI Variable','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-.wrap{max-width:1000px;margin:0 auto;padding:16px}
-h1{font-size:22px;font-weight:650;margin:2px 0}.sub{color:var(--sub);font-size:13px;margin:0 0 12px}
-.bar{display:flex;gap:8px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:13px;align-items:center}
+.wrap{max-width:1000px;margin:0 auto;padding:16px}h1{font-size:22px;font-weight:650;margin:2px 0}.sub{color:var(--sub);font-size:13px;margin:0 0 12px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:13px}
 .pill{padding:3px 11px;border-radius:999px;border:1px solid var(--line)}.pill.ok{color:var(--ok)}.pill.warn{color:var(--warn)}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
-@media(max-width:720px){.grid{grid-template-columns:1fr}}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
-.card h3{margin:0 0 8px;font-size:15px}.card pre{white-space:pre-wrap;font:inherit;font-size:13px;color:var(--ink);margin:0;max-height:240px;overflow:auto}
-.card.full{grid-column:1/-1}
-.chat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px;min-height:160px;max-height:300px;overflow:auto}
-.msg{margin:8px 0;padding:10px 12px;border-radius:12px;white-space:pre-wrap;line-height:1.4}
-.msg.me{background:var(--me);margin-left:48px}.msg.d{border:1px solid var(--line);margin-right:48px}
-.row{display:flex;gap:8px;margin-top:8px}textarea,input{flex:1;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
-textarea{resize:vertical;min-height:52px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}@media(max-width:720px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}.card.full{grid-column:1/-1}
+.card h3{margin:0 0 8px;font-size:15px}.card pre{white-space:pre-wrap;font:inherit;font-size:13px;margin:0;max-height:240px;overflow:auto}
+.chat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px;min-height:150px;max-height:300px;overflow:auto}
+.msg{margin:8px 0;padding:10px 12px;border-radius:12px;white-space:pre-wrap;line-height:1.4}.msg.me{background:var(--me);margin-left:48px}.msg.d{border:1px solid var(--line);margin-right:48px}
+.row{display:flex;gap:8px;margin-top:8px}textarea{flex:1;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);resize:vertical;min-height:52px}
 button{font:inherit;font-weight:600;padding:10px 18px;border:0;border-radius:12px;background:var(--accent);color:#fff;cursor:pointer}
+#drop{border:2px dashed var(--line);border-radius:14px;padding:14px;text-align:center;color:var(--sub);margin-top:12px;cursor:pointer}#drop.hot{border-color:var(--accent);color:var(--accent)}
 a{color:var(--accent)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--ok);margin-right:5px;animation:pulse 1.6s infinite}.dot.off{background:var(--warn);animation:none}
+@keyframes pulse{0%{opacity:1}50%{opacity:.25}100%{opacity:1}}
+.act{display:flex;gap:14px;flex-wrap:wrap}.act span{font-size:13px}
 </style></head><body><div class="wrap">
-<h1>Данте</h1><p class="sub">Дружній пульт · локально (127.0.0.1) · пиши запит, Enter — надіслати</p>
+<h1>Данте</h1><p class="sub">Дружній пульт · локально · пиши запит (Enter) або кинь файл</p>
 <div class="bar" id="bar">завантаження…</div>
-
 <div class="chat" id="chat"></div>
 <div class="row"><textarea id="in" placeholder="Напиши Данте… (Enter — надіслати)"></textarea><button onclick="send()">Надіслати</button></div>
-
+<div id="drop">📎 Кинь сюди файл (зображення — опише зором; текст — покаже вміст) або клікни</div>
+<input type="file" id="file" style="display:none">
 <div class="grid">
+  <div class="card full"><h3>⚡ Активність</h3><div class="act" id="activity">…</div></div>
   <div class="card full"><h3>📌 Що від тебе треба</h3><pre id="for_you">…</pre></div>
   <div class="card"><h3>📣 Публіцист</h3><pre id="publicist">…</pre></div>
   <div class="card"><h3>🛡️ Комендант</h3><pre id="commandant">…</pre></div>
@@ -170,23 +192,23 @@ a{color:var(--accent)}
   <div class="card"><h3>🎓 Навчання</h3><pre id="train">…</pre></div>
   <div class="card full"><h3>🔧 Квитки Майстра</h3><pre id="tickets">…</pre></div>
   <div class="card full"><h3>🌅 Ранковий промінь</h3><pre id="beam">…</pre></div>
-</div>
-</div><script>
-const chat=document.getElementById('chat'),inp=document.getElementById('in');
+</div></div><script>
+const chat=document.getElementById('chat'),inp=document.getElementById('in'),drop=document.getElementById('drop'),file=document.getElementById('file');
 function add(t,w){const d=document.createElement('div');d.className='msg '+(w||'d');d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
 async function send(){const m=inp.value.trim();if(!m)return;inp.value='';add(m,'me');const x=add('Керманич думає…','d');
  try{const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg:m})});x.textContent=(await r.json()).answer||'(порожньо)';}catch(e){x.textContent='Помилка: '+e;}}
 inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
+function upload(f){if(!f)return;const fr=new FileReader();add('⬆ '+f.name,'me');const x=add('Читаю файл…','d');
+ fr.onload=async()=>{try{const r=await fetch('/api/upload',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,data:fr.result})});x.textContent=(await r.json()).note||'готово';}catch(e){x.textContent='Помилка: '+e;}};fr.readAsDataURL(f);}
+drop.onclick=()=>file.click();file.onchange=e=>upload(e.target.files[0]);
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('hot');};drop.ondragleave=()=>drop.classList.remove('hot');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('hot');upload(e.dataTransfer.files[0]);};
 async function refresh(){try{const j=await(await fetch('/api/status')).json();
- document.getElementById('bar').innerHTML=
-  '<span class="pill '+(j.engine=='живий'?'ok':'warn')+'">рушій: '+j.engine+'</span>'+
-  '<span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span>'+
-  '<span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+' відкр / '+j.tickets_closed+' закр</span>'+
-  '<span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубліковано':'—')+'</span>';}catch(e){}
- try{const r=await(await fetch('/api/reports')).json();
-  for(const k of ['for_you','publicist','commandant','release','train','beam']) if(document.getElementById(k)) document.getElementById(k).textContent=r[k]||'—';
+ document.getElementById('bar').innerHTML='<span class="pill '+(j.engine=='живий'?'ok':'warn')+'"><span class="dot'+(j.engine=='живий'?'':' off')+'"></span>рушій: '+j.engine+'</span><span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span><span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+'/'+j.tickets_closed+'</span><span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубл.':'—')+'</span>';
+ if(j.activity){document.getElementById('activity').innerHTML=Object.entries(j.activity).map(([k,v])=>'<span><b>'+k+':</b> '+v+'</span>').join('');}}catch(e){}
+ try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam'])if(document.getElementById(k))document.getElementById(k).textContent=r[k]||'—';
   const t=await(await fetch('/api/tickets')).json();document.getElementById('tickets').textContent=(t.items||[]).join('\n')||'Відкритих квитків немає.';}catch(e){}}
-add('Данте тут. Став запит або дивись звіти нижче.','d');refresh();setInterval(refresh,15000);
+add('Данте тут. Став запит, кинь файл або дивись звіти нижче.','d');refresh();setInterval(refresh,15000);
 </script></body></html>"""
 
 
@@ -227,27 +249,38 @@ class H(BaseHTTPRequestHandler):
             data = {}
         if self.path == "/api/ask":
             self._json({"answer": ask_kermanych(str(data.get("msg", "")).strip())})
-        elif self.path == "/api/build":
+        elif self.path == "/api/upload":
             try:
-                self._json({"queued": queue_build(str(data.get("folder", "")).strip(), str(data.get("goal", "")).strip())})
+                self._json({"note": save_upload(str(data.get("name", "")), str(data.get("data", "")))})
             except Exception as e:
-                self._json({"error": str(e)}, 400)
+                self._json({"note": f"Помилка завантаження: {e}"}, 200)
         else:
             self._send(404, b"not found", "text/plain")
 
 
 def main() -> int:
     import sys
+    srv = None
+    chosen = None
+    for port in PORTS:
+        try:
+            srv = ThreadingHTTPServer((HOST, port), H)
+            chosen = port
+            break
+        except OSError:
+            continue
+    if srv is None:
+        return 1  # EN: no free port in range / UA: немає вільного порту
+    try:
+        (OUTBOX).mkdir(parents=True, exist_ok=True)
+        (OUTBOX / "web-port.txt").write_text(str(chosen), encoding="ascii")
+    except Exception:
+        pass
+    url = f"http://{HOST}:{chosen}/"
     if "--open" in sys.argv:
         import webbrowser
-        webbrowser.open(f"http://{HOST}:{PORT}/")
-    try:
-        srv = ThreadingHTTPServer((HOST, PORT), H)
-    except OSError:
-        import webbrowser
-        webbrowser.open(f"http://{HOST}:{PORT}/")
-        return 0
-    print(f"DANTE web dashboard on http://{HOST}:{PORT}/  (Ctrl+C — stop)")
+        webbrowser.open(url)
+    print(f"DANTE web dashboard on {url}  (Ctrl+C — stop)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

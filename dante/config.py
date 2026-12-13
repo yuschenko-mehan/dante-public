@@ -88,6 +88,13 @@ DEFAULT_PROVIDERS: tuple[Provider, ...] = (
     Provider("siliconflow", "https://api.siliconflow.com/v1", "Qwen/Qwen2.5-Coder-32B-Instruct", "SILICONFLOW_API_KEY"),
     Provider("deepseek", "https://api.deepseek.com/v1", "deepseek-flash", "DEEPSEEK_API_KEY"),  # deepseek-chat renamed (2026-12-07)
     Provider("plamo", "https://api.platform.preferredai.jp/v1", "plamo-3.0-prime", "PLAMO_API_KEY"),
+    # EN: MiniMax (agent.minimax.io / api.minimax.io) added on author's request 2026-12-13. No confirmed
+    #     free tier for us, so marked paid=True and kept OUT of `order`: registered but never called or
+    #     billed until the author adds MINIMAX_API_KEY and confirms a free quota (then move it into order).
+    # UA: MiniMax додано на прохання автора 13.12.2026. Безкоштовного тарифу для нас не підтверджено, тож
+    #     paid=True і поза ротацією: зареєстровано, але не викликається й не тарифікується, доки автор не
+    #     додасть MINIMAX_API_KEY і не підтвердить безкоштовну квоту (тоді вписати в order).
+    Provider("minimax", "https://api.minimax.io/v1", "MiniMax-M2", "MINIMAX_API_KEY", paid=True),
     # Local model on this PC via Ollama: free, works offline; BACKUP only (slower, weaker on a 2 GB GPU).
     Provider("local", "http://127.0.0.1:11434/v1", "qwen2.5-coder:3b", "", needs_key=False, backup=True, max_tokens=2000),
     Provider("local-7b", "http://127.0.0.1:11434/v1", "dante-coder-7b:latest", "", needs_key=False, backup=True, max_tokens=2000),  # Ollama tag has :latest (2026-12-07)
