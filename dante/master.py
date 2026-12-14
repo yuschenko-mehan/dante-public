@@ -53,7 +53,7 @@ def _cloud_diag(prompt):
             if not CloudBudget.default().allow():
                 return ""  # EN: daily cloud cap reached / UA: денний ліміт вичерпано
             r = OpenAICompatibleLLM(p, s).complete("Ти — Майстер Данте.", prompt,
-                                                   max_tokens=400, timeout_s=60, retries=0)
+                                                   max_tokens=400, timeout_s=60, retries=1)
             return getattr(r, "content", "").strip()
     except Exception:
         pass
@@ -88,7 +88,9 @@ def find_errors():
     for p in files:
         nm = p.name
         # EN: skip my diagnostics (*-log.txt), heartbeats and infra job names. / UA: пропустити службове.
-        if nm.endswith("-log.txt") or nm.endswith(".heartbeat") or nm.startswith(IGNORE_PREFIX):
+        # EN: engine run logs (*run-log.txt, e.g. train-last-run-log.txt) ARE checked — that was a blind spot.
+        # UA: журнали рушія (*run-log.txt, напр. train-last-run-log.txt) перевіряються — це була сліпа зона.
+        if (nm.endswith("-log.txt") and "run-log" not in nm) or nm.endswith(".heartbeat") or nm.startswith(IGNORE_PREFIX):
             continue
         t = _tail(p, 30)
         if _EXIT_MARKER.match(t.strip()):   # EN: bare "EXIT n" = pult marker, not a failure / UA: лише маркер

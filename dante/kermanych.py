@@ -1,12 +1,14 @@
 """Local Kermanych: talks to the author like Claude, tries to solve, STUDIES (Академія) if unsure,
 and escalates a crisp question to Claude when still stuck. Fully defensive — never raises to the caller.
 Місцевий керманич: відповідає автору; не певен -> вчиться; складно -> передає питання Claude."""
-import json, sys, time, urllib.request
+import json, re, subprocess, sys, time, urllib.request
 from pathlib import Path
 D = Path(r"C:\DANTE")
 OLLAMA = "http://127.0.0.1:11434/api/generate"
 ASK_CLAUDE = D / "controller" / "ask-claude.md"
 FALLBACK_MODEL = "qwen2.5-coder:3b"
+BACKLOG = D / "train" / "backlog.json"          # EN: the Railway's task list / UA: список задач Залізниці
+TRAIN_LOCK = D / "outbox" / "train.lock"        # EN: a train is on the way / UA: потяг уже в дорозі
 
 def _model():
     try:
@@ -35,7 +37,8 @@ def _context():
     return ("Журнал пульта:\n" + _tail(D / "outbox" / "pult.log", 22) +
             "\nЖурнал сторожа:\n" + _tail(D / "outbox" / "watchdog.log", 8))
 
-SYS = ("Ти — Місцевий Керманич системи Данте на ПК автора. Відповідай стисло, українською, по суті. "
+SYS = ("Ти — Місцевий Керманич системи Данте на ПК автора (працюєш на ЛОКАЛЬНІЙ моделі). Відповідай стисло, "
+       "українською, по суті. Код ти сам не пишеш — задачі на код возить Залізниця хмарними ШІ. "
        "Данте сам відновлюється після перезавантажень. Дозволені дії: заповнити чергу, перезапустити пульт/двигун, "
        "перевірити моделі, почистити вкладки Данте. Якщо впевнений у простому рішенні — назви 1-2 кроки. "
        "Якщо НЕ певен або проблема складна — останнім рядком напиши РІВНО: ESCALATE")
@@ -53,7 +56,52 @@ def _escalate(msg, local_try):
     return ("Складне питання: пройшов Академію, певного рішення нема. Передав його Claude "
             "(controller\\ask-claude.md) — він підкаже швидше. Поки роблю лише безпечні дозволені кроки.")
 
+# EN: Kermanych talks locally; CODE is carried by the Railway (cloud free AIs + additional trains).
+# UA: Керманич розмовляє локально; КОД везе Залізниця (хмарні безкоштовні ШІ + додаткові потяги).
+_BUILD = re.compile(r"^\s*(/потяг|/train|зроби|напиши|створи|збудуй|побудуй|розроби|запрограмуй|"
+                    r"додай\s+модуль|make|write|build|create|implement)\b", re.I)
+
+
+def is_build_request(msg) -> bool:
+    """EN: does the author ask to build/write something? / UA: автор просить щось зробити/написати?"""
+    return bool(_BUILD.match(msg or ""))
+
+
+def to_railway(msg) -> str:
+    """EN: hand a coding task to the Railway: append it to train/backlog.json and start a train (or let the
+       running one take it next). / UA: віддати задачу на код Залізниці: дописати в backlog.json і рушити
+       потяг (або нехай поточний візьме її наступним рейсом)."""
+    try:
+        text = re.sub(r"^\s*(/потяг|/train)\s*", "", msg or "").strip() or "порожня задача"
+        tid = time.strftime("task_%Y%m%d_%H%M%S")
+        task = {"id": tid, "goal": text[:200], "from": "kermanych", "steps": [
+            {"id": "code", "out": f"{tid}.py",
+             "user": (f"Напиши Python-модуль {tid}.py, що реалізує задачу автора: «{text}». Чистий робочий код "
+                      "з функціями, які можна протестувати, стислі двомовні коментарі EN+UA, без мережі й без "
+                      "запису поза переданими шляхами.")},
+            {"id": "tests", "out": f"test_{tid}.py", "needs": ["code"],
+             "user": (f"Напиши pytest-тести test_{tid}.py для наданого модуля (імпортуй як `import {tid}`), що "
+                      f"перевіряють задачу: «{text}». Лише tmp_path, без мережі, переносні на Windows і Linux.")},
+        ]}
+        BACKLOG.parent.mkdir(parents=True, exist_ok=True)
+        tasks = json.loads(BACKLOG.read_text(encoding="utf-8")) if BACKLOG.exists() else []
+        tasks.append(task)
+        BACKLOG.write_text(json.dumps(tasks, ensure_ascii=False, indent=2), encoding="utf-8")
+        busy = TRAIN_LOCK.exists()
+        if not busy:
+            subprocess.Popen(["schtasks", "/run", "/tn", "DANTE-train"],
+                             creationflags=0x08000000 if sys.platform == "win32" else 0,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return (f"Віддав Залізниці: задача {tid}. Код везуть хмарні ШІ з додатковими потягами, далі тести й критик. "
+                + ("Потяг уже в дорозі — візьме її наступним рейсом (до 30 хв). " if busy else "Потяг рушив зараз. ")
+                + f"Стеж у моніторі «Залізниця»; чернетки — C:\\DANTE\\projects\\{tid}\\.")
+    except Exception as e:
+        return f"Не вдалося віддати Залізниці: {e}"
+
+
 def solve(msg):
+    if is_build_request(msg):          # EN: code -> Railway / UA: код -> Залізниця
+        return to_railway(msg)
     try:
         a = ask_local(f"{SYS}\n\nКОНТЕКСТ:\n{_context()}\n\nПИТАННЯ: {msg}\n\nВІДПОВІДЬ:")
     except Exception as e:

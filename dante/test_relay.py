@@ -61,6 +61,19 @@ def test_relay_resumes_from_checkpoint(tmp_path):
     assert "s2" in cp["done"]
 
 
+def test_relay_resumes_after_cooldown(tmp_path):
+    # EN: all trains spent -> parked; after the cooldown the next run starts an additional train from the
+    #     stopping point and finishes. / UA: усе вичерпано -> паркування; після кулдауну — новий потяг доробляє.
+    rp = tmp_path / "railway.json"
+    steps = ["s1", "s2"]
+    cp = relay.run_relay("proj4", steps, _budget_worker(0), TRACKS, k=2,
+                         base=tmp_path, now=NOW, railway_path=rp)
+    assert cp["status"] == "waiting" and not cp["done"]
+    cp = relay.run_relay("proj4", steps, _budget_worker(5), TRACKS, k=2,
+                         base=tmp_path, now=NOW + 100000, railway_path=rp)
+    assert cp["status"] == "done" and set(cp["done"]) >= {"s1", "s2"}
+
+
 def test_is_quota_error():
     assert relay.is_quota_error("HTTP 429 Too Many Requests")
     assert relay.is_quota_error("402 insufficient balance")

@@ -47,6 +47,21 @@ if (Get-Command git -ErrorAction SilentlyContinue){
   if (Test-Path (Join-Path $PKG ".git")) { W "repo exists -> git pull"; cmd /c "git -C `"$PKG`" pull" 2>&1 | Select-Object -Last 3 | % { W $_ } }
   else { W "cloning $REPO -> $PKG"; cmd /c "git clone `"$REPO`" `"$PKG`"" 2>&1 | Select-Object -Last 3 | % { W $_ } }
 }
+# EN: ZIP fallback when git is missing or https via git is broken (seen on a laptop 13.12).
+# UA: запасний шлях ZIP, коли git нема або git по https зламаний (було на ноуті 13.12).
+if (-not (Test-Path (Join-Path $PKG "dante\__main__.py"))) {
+  W "git failed -> ZIP fallback"
+  $zip = Join-Path $env:TEMP "dante-public.zip"; $ex = Join-Path $env:TEMP "dante-public-zip"
+  foreach($br in "main","master"){
+    try { Invoke-WebRequest "$REPO/archive/refs/heads/$br.zip" -OutFile $zip -UseBasicParsing; W "zip $br OK"; break } catch { W "zip $br: $($_.Exception.Message)" }
+  }
+  if (Test-Path $zip) {
+    Remove-Item $ex -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive $zip $ex -Force
+    $top = Get-ChildItem $ex -Directory | Select-Object -First 1
+    if ($top) { New-Item -ItemType Directory -Force -Path $PKG | Out-Null; robocopy $top.FullName $PKG /E /XF keys.txt instance.txt /NFL /NDL /NJH /NJS /NP | Out-Null; W "ZIP copied to $PKG" }
+  }
+}
 if (-not (Test-Path (Join-Path $PKG "dante\__main__.py"))) { Bad "repo package missing at $PKG\dante" }
 
 W "=== Python deps ==="
@@ -78,8 +93,19 @@ try {
   if ($LASTEXITCODE -eq 0) { W "autostart task OK" } else { W "autostart task NOT set (run as admin to enable)" }
 } catch { W "self-heal setup skipped: $($_.Exception.Message)" }
 
+W "=== Knyaz guard (pult + web self-heal, every 15 min, no windows) ==="
+try {
+  Copy-Item (Join-Path $PKG "knyaz_guard.py") (Join-Path $BASE "knyaz_guard.py") -Force
+  $pyw = (Get-Command pythonw -ErrorAction SilentlyContinue).Source; if (-not $pyw) { $pyw = "pythonw" }
+  schtasks /create /tn "DANTE-Knyaz-guard" /tr "`"$pyw`" `"$BASE\knyaz_guard.py`"" /sc minute /mo 15 /f 2>&1 | % { W $_ }
+  $su = [Environment]::GetFolderPath("Startup")
+  "@echo off`r`nstart `"`" `"$pyw`" `"$BASE\knyaz_guard.py`"" | Out-File (Join-Path $su "dante-knyaz.cmd") -Encoding ascii
+  W "guard task + startup OK"
+  Start-Process $pyw -ArgumentList "`"$BASE\knyaz_guard.py`"" -WindowStyle Hidden
+} catch { W "guard setup: $($_.Exception.Message)" }
+
 W "=== SUMMARY ==="
-if ($script:FAIL.Count -eq 0) { W "ALL OK - Князь готовий. Запуск двигуна: python -m dante.pult (у теці $PKG)" }
+if ($script:FAIL.Count -eq 0) { W "ALL OK - Князь готовий. Пульт і веб http://127.0.0.1:48100 піднімає сторож DANTE-Knyaz-guard" }
 else { W ("ПРОБЛЕМИ (" + $script:FAIL.Count + "): " + ($script:FAIL -join "; ")); W "Надішли Claude файл $LOG - розберемо." }
 W "LOG: $LOG"
 W "DONE"

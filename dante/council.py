@@ -17,7 +17,7 @@ def deliberate(goal: str, llms, k: int = 3, max_tokens: int = 300) -> str:
     for llm in list(llms)[:k]:
         try:
             out = llm.complete("Ти — радник. Дай стислий план (3-5 кроків), без коду.",
-                               goal, max_tokens=max_tokens, timeout_s=60, retries=0)
+                               goal, max_tokens=max_tokens, timeout_s=60, retries=1)
             text = getattr(out, "content", str(out)).strip()
             if text:
                 proposals.append(text)
@@ -30,7 +30,7 @@ def deliberate(goal: str, llms, k: int = 3, max_tokens: int = 300) -> str:
     try:  # EN: merge with the first model. / UA: звести першою моделлю.
         merged = llms[0].complete(
             "Зведи ці плани в один короткий план без повторів, збережи найкраще / merge into one short plan.",
-            "\n---\n".join(proposals), max_tokens=max_tokens, timeout_s=60, retries=0)
+            "\n---\n".join(proposals), max_tokens=max_tokens, timeout_s=60, retries=1)
         return getattr(merged, "content", str(merged)).strip() or proposals[0]
     except Exception:
         return proposals[0]

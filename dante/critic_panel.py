@@ -32,11 +32,19 @@ def review(task: str, diff: str, llms, threshold: float = THRESHOLD, k: int = 3)
        UA: до k критиків (локальні перші), повернути бали+вердикт+зауваги. Захищено."""
     scores: list[float] = []
     issues: list[str] = []
-    for llm in list(llms)[:k]:
+    unreadable = 0
+    # EN: walk the judges until k REAL scores; an unreadable answer is not a "0", the next judge is asked.
+    # UA: опитуємо суддів, доки не буде k СПРАВЖНІХ оцінок; нерозпізнана відповідь — не «0», питаємо наступного.
+    for llm in list(llms):
+        if len(scores) >= k:
+            break
         try:
             out = llm.complete("You are a strict but fair code critic.",
-                               critic_prompt(task, diff), max_tokens=400, timeout_s=60, retries=0)
+                               critic_prompt(task, diff), max_tokens=400, timeout_s=60, retries=1)
             parsed = parse_critic(getattr(out, "content", str(out)))
+            if parsed.get("issues") == ["critic answer unreadable"]:
+                unreadable += 1
+                continue
             scores.append(parsed["score"])
             issues += parsed["issues"]
         except Exception:
@@ -46,4 +54,5 @@ def review(task: str, diff: str, llms, threshold: float = THRESHOLD, k: int = 3)
         "median": median(scores) if scores else 0.0,
         "passed": panel_pass(scores, threshold),
         "issues": issues,
+        "unreadable": unreadable,
     }

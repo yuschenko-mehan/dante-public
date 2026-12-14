@@ -53,9 +53,33 @@ def _crew(k: int = CREW_SIZE):
         from dante.config import load_settings
         from dante.llm import OpenAICompatibleLLM
         s = load_settings()
-        provs = sorted(s.active_providers(),
-                       key=lambda p: 0 if p.base_url.startswith(("http://127.0.0.1", "http://localhost")) else 1)
+        # EN: models that answered the latest check (web "Моделі" card) go first; known-dead ones are skipped.
+        #     Mix: strong cloud eyes first, then local. Before: local-first picked dead freellmapi + slow 3b.
+        # UA: спершу моделі, що відповіли на останній перевірці (картка «Моделі»); відомо мертві — пропуск.
+        #     Раніше «локальні перші» брали мертвий freellmapi і повільну 3b — тому брак пропускали.
+        import json as _j
+        from pathlib import Path as _P
+        try:
+            chk = _j.loads((_P(r"C:\DANTE\outbox") / "models-check.json").read_text(encoding="utf-8"))
+        except Exception:
+            chk = {}
+        def _rank(p):
+            c = chk.get(p.name, {})
+            local = p.base_url.startswith(("http://127.0.0.1", "http://localhost"))
+            if c.get("ok"):
+                return 0 if not local else 1
+            if not c:
+                return 2 if not local else 3
+            return 9                                  # EN: failed last check / UA: провалила перевірку
+        provs = [p for p in sorted(s.active_providers(), key=_rank) if _rank(p) < 9] or list(s.active_providers())
         crew, seen = [], set()
+        # EN: different services first (gemini + groq + openrouter…), not three gemini variants.
+        # UA: спершу різні сервіси (gemini + groq + openrouter…), а не три варіанти gemini.
+        hosts, first, rest = set(), [], []
+        for p in provs:
+            (rest if p.base_url in hosts else first).append(p)
+            hosts.add(p.base_url)
+        provs = first + rest
         for p in provs:
             if getattr(p, "paid", False):
                 continue
@@ -73,7 +97,7 @@ def _crew(k: int = CREW_SIZE):
 
 def _say(llm, system: str, user: str, max_tokens: int = 400) -> str:
     try:
-        r = llm.complete(system, user, max_tokens=max_tokens, timeout_s=75, retries=0)
+        r = llm.complete(system, user, max_tokens=max_tokens, timeout_s=75, retries=1)
         return getattr(r, "content", "").strip()
     except Exception:
         return ""

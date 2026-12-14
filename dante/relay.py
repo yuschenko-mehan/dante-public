@@ -99,6 +99,12 @@ def run_relay(project: str, steps: list[str], worker, all_tracks, k: int = 3,
         коли квота групи скінчилась. Повертає фінальну контрольну точку.
     """
     cp = load(project, base) or init_checkpoint(project, steps)
+    # EN: resume FROM THE STOPPING POINT: tracks whose railway cooldown has expired come back into
+    #     service, so an additional train can start again later instead of the project staying parked.
+    # UA: відновлення З МІСЦЯ ЗУПИНКИ: колії, у яких минув кулдаун, повертаються в роботу — тож
+    #     додатковий потяг може рушити знову, а не стояти вічно на паркуванні.
+    cp["exhausted"] = [t for t in cp.get("exhausted", [])
+                       if not railway.is_open(t, now=now, path=railway_path)]
     # EN: adopt any newly added steps (resume keeps old results). / UA: додати нові кроки, старе лишити.
     for s in steps:
         if s not in cp["done"] and s not in cp["pending"]:
