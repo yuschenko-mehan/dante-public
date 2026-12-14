@@ -63,6 +63,7 @@ DEFAULT_TASKS = [
 ]
 
 TRACE: list[str] = []
+STATUS: dict = {}  # EN: task -> green/accepted for the integrator / UA: для інтегратора
 USED: dict = {}   # EN: track -> carried steps / UA: колія -> скільки кроків привезла
 
 
@@ -81,7 +82,7 @@ def _act(text: str) -> None:
 # UA: вбудований міні-прогонщик тестів — коли pytest нема на вузлі (без завантажень).
 MINI_RUNNER = r"""
 import sys, os, types, inspect, tempfile, traceback, pathlib, importlib, importlib.util
-folder = sys.argv[1]; sys.path.insert(0, folder); os.chdir(folder)
+folder = sys.argv[1]; sys.path.insert(0, folder); sys.path.append(r"C:\DANTE\dante"); os.chdir(folder)
 try:
     import pytest
 except ImportError:
@@ -164,6 +165,10 @@ def make_worker(s, task):
         idx = list(steps).index(step_id) if step_id in steps else 0
         crew = list(crew)[idx % max(1, len(crew)):] + list(crew)[:idx % max(1, len(crew))]
         user = st["user"]
+        src = task.get("src")                                # EN: engine file to fix / UA: файл рушія для виправлення
+        if src and Path(src).exists() and step_id == task["steps"][0]["id"]:
+            user += f"\n\nПоточний {Path(src).name} (виправ САМЕ його, збережи публічний API):\n```python\n" \
+                    f"{Path(src).read_text(encoding='utf-8', errors='ignore')[:24000]}\n```"
         for dep in st.get("needs", []):                      # EN: pick up previous results / UA: підхопити попереднє
             f = folder / steps[dep]["out"]
             if f.exists():
@@ -183,6 +188,14 @@ def make_worker(s, task):
             except LLMError as e:
                 if relay.is_quota_error(e):
                     railway.mark_exhausted(name)
+                low = str(e).lower()
+                if "per-day" in low or "per day" in low:
+                    # EN: daily cap of the whole service -> rest ALL its tracks until 00:05 UTC.
+                    # UA: денний ліміт усього сервісу -> усі його колії відпочивають до 00:05 UTC.
+                    reset = (time.time() // 86400 + 1) * 86400 + 300
+                    for q in s.providers:
+                        if q.base_url.rstrip("/") == p.base_url.rstrip("/"):
+                            railway.mark_exhausted(q.name, cooldown_s=int(reset - time.time()))
                 TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: {str(e)[:110]}")
                 continue
             except Exception as e:
@@ -210,8 +223,10 @@ def verify(task):
     if not list(folder.glob("test_*.py")):
         return False, "тестів ще немає", ""
     try:
+        import os as _os
+        env = dict(_os.environ, PYTHONPATH=str(folder) + _os.pathsep + r"C:\DANTE\dante")
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"],
-                           cwd=str(folder), capture_output=True, text=True, timeout=180)
+                           cwd=str(folder), capture_output=True, text=True, timeout=180, env=env)
         out = (r.stdout or "") + (r.stderr or "")
         if "No module named pytest" not in out:
             last = out.strip().splitlines()[-1:] or ["(нема виводу)"]
@@ -359,6 +374,7 @@ def _run() -> int:
         # EN: CRITIC gate after green tests; if the panel doesn't accept -> next train improves by its notes.
         # UA: гейт КРИТИКА після зелених тестів; не прийняв -> наступний потяг доробляє за зауваженнями.
         crit_line = "критик: не запускався (тести не зелені)"
+        accepted = False
         if green:
             done = (relay.load(task["id"]) or {}).get("done", {})
             built_by = {v.get("track") for v in done.values() if isinstance(v, dict) and v.get("track")}
@@ -366,6 +382,7 @@ def _run() -> int:
             crit_line = (f"критик [{', '.join(v['judges']) or '—'}]: бали {v['scores']}"
                          f"{' (нерозпізнаних: ' + str(v.get('unreadable')) + ')' if v.get('unreadable') else ''}, медіана {v['median']} → "
                          f"{'ПРИЙНЯТО ✅' if v['passed'] else 'на доробку ⚠️'}")
+            accepted = bool(v["passed"])
             if not v["passed"] and v["scores"]:
                 k = len([d for d in done if d.startswith("crit")]) + 1
                 notes = "; ".join(v["issues"][:8]) or "низька оцінка без деталей"
@@ -378,6 +395,8 @@ def _run() -> int:
                                      make_worker(s, task), free, k=CREW)
                 green, summary, details = verify(task)
                 crit_line += f" · після доробки тести {'зелені' if green else 'червоні'}"
+        STATUS[task["id"]] = {"green": bool(green), "accepted": bool(accepted and green),
+                              "when": time.strftime("%Y-%m-%d %H:%M"), "summary": summary[:160]}
         rep.append(f"## {task['id']} — {task.get('goal', '')}")
         rep.append(f"Стан: **{cp.get('status')}** · потягів (етапів): {cp.get('leg')} · "
                    f"зроблено {len([k for k in cp.get('done', {}) if not k.startswith('_')])}/{len(task['steps'])}")
@@ -394,6 +413,12 @@ def _run() -> int:
     rep.append("## Які ШІ возили код у цьому рейсі")
     rep.append(", ".join(f"{k}: {v}" for k, v in sorted(USED.items(), key=lambda x: -x[1])) or "— (нових кроків не було)")
     OUT.mkdir(parents=True, exist_ok=True)
+    try:
+        old = json.loads((OUT / "train-status.json").read_text(encoding="utf-8"))
+    except Exception:
+        old = {}
+    old.update(STATUS)
+    (OUT / "train-status.json").write_text(json.dumps(old, ensure_ascii=False, indent=1), encoding="utf-8")
     (OUT / "train-report.md").write_text("\n".join(rep), encoding="utf-8")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -70,17 +70,19 @@ class OpenAICompatibleLLM:
         }
         if self.p.reasoning_effort:
             payload["reasoning_effort"] = self.p.reasoning_effort
-        body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            self.p.base_url.rstrip("/") + "/chat/completions",
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.p.api_key}",
-                "User-Agent": USER_AGENT,
-            },
-            method="POST",
-        )
+        def _mk(pl):
+            return urllib.request.Request(
+                self.p.base_url.rstrip("/") + "/chat/completions",
+                data=json.dumps(pl).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.p.api_key}",
+                    "User-Agent": USER_AGENT,
+                },
+                method="POST",
+            )
+        req = _mk(payload)
+        bumped = False   # EN: one retry when a reasoning model spent all tokens thinking / UA: один повтор
 
         last_error: Exception | None = None
         attempt = 0
@@ -91,8 +93,20 @@ class OpenAICompatibleLLM:
                 with urllib.request.urlopen(req, timeout=timeout_s or self.s.request_timeout_s) as r:
                     data = json.loads(r.read().decode("utf-8"))
                 usage = data.get("usage") or {}
+                content = data["choices"][0]["message"].get("content") or ""
+                if not content.strip() and not bumped:
+                    # EN: empty answer = a reasoning model (gpt-oss, routers) used the whole budget for thinking.
+                    #     Retry once with 4x tokens and low reasoning effort. Before: "empty answer" -> idle track.
+                    # UA: порожня відповідь = модель-«мислитель» витратила весь ліміт на роздуми. Повтор із 4x
+                    #     токенами й низьким reasoning. Раніше: «порожньо» -> колія простоювала.
+                    bumped = True
+                    payload["max_tokens"] = min(8000, int(payload.get("max_tokens") or 1000) * 4)
+                    if "gpt-oss" in self.p.model or "/free" in self.p.model:
+                        payload["reasoning_effort"] = "low"
+                    req = _mk(payload)
+                    continue
                 return LLMResponse(
-                    content=data["choices"][0]["message"]["content"] or "",
+                    content=content,
                     model=f"{self.p.name}:{data.get('model', self.p.model)}",
                     prompt_tokens=usage.get("prompt_tokens", 0),
                     completion_tokens=usage.get("completion_tokens", 0),

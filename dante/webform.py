@@ -239,7 +239,7 @@ def monitors_data() -> dict:
     # EN: honest notes for roles that are not wired into the engine yet. / UA: чесно — що ще не вбудовано.
     for r in rows:
         if r["key"] == "writer" and not r["running"]:
-            r["doing"] = "НЕ працює на цьому ПК: код Писаря (ChatGPT 11/11, DeepSeek 10/11) є лише в старому релізі 0.4.3, тут не розгорнутий і в Залізницю не вбудований"
+            r["doing"] = "код Писаря відновлено (tools\\writer, ChatGPT/DeepSeek/Gemini/Qwen/Mistral); працює, коли відкритий Chrome Данте (порт 9333) з твоїм входом у чати"
         if r["key"] == "training":
             r["doing"] = "прогін бенчу — поки 1 задача 'add'; новий бенч на 12 задач готовий у projects\\bench, чекає Інтегратора"
     # EN: a fresh self-report (outbox\activity\<key>.txt, < 1 h) wins: that's what the agent does NOW.
@@ -270,6 +270,7 @@ def reports_data() -> dict:
         "beam": _read(OUTBOX / "dante-promin.md", 3000) or "Проміня ще немає.",
         "testers": _read(OUTBOX / "testers-report.md", 2500) or "Тестувальники ще не лишили звіту.",
         "railway": _read(OUTBOX / "train-report.md", 3500) or "Залізниця ще не зробила жодного рейсу.",
+        "selfheal": "\n".join(_read(OUTBOX / "self-heal-report.md", 200000).splitlines()[-40:]) or "Самолікування ще не звітувало.",
         "for_you": _first([D / "controller" / "for-author.md", D / "controller" / "for-claude.md"]) or DEFAULT_FOR_YOU,
     }
 
@@ -443,6 +444,8 @@ def publicist_ask(q: str) -> str:
         ev = ""
     if not ev:
         ev = "\n\n".join(f"## {n}\n" + _read(OUTBOX / n, 6000) for n in ("train-report.md", "testers-report.md", "publicist-report.md"))
+    ev = ("ПРАВИЛО АВТОРА: коли питають про просування — щонайменше 10 пропозицій по всьому світу, для кожної: куди саме, "
+          "ЩО САМЕ подати, ЧОМУ САМЕ ТАМ (аналіз), ризики, наступний крок; посилайся на файли-докази.\n\n") + ev
     report_activity("publicist", "розмовляє з автором")
     return pc.ask(q, _best_complete(), D, PUB_HIST, evidence_text=ev)
 
@@ -569,6 +572,7 @@ a{color:var(--accent)}
    <p class="sub">Ключ іде одразу в keys.txt і назад не показується. Платні моделі тут не вмикаються — лише з твого окремого дозволу.</p></details></div>
   <div class="card full"><h3>⚡ Активність</h3><div class="act" id="activity">…</div></div>
   <div class="card full"><h3>📌 Що від тебе треба</h3><div class="md" id="for_you">…</div></div>
+  <div class="card full"><h3>🩺 Самолікування (що зламалось → що Данте зробив → результат)</h3><div class="md" id="selfheal">…</div></div>
   <div class="card full"><h3>📁 Вікно проєктів</h3><div class="md" id="projects">…</div></div>
   <div class="card full"><h3>💬 Розмова з Публіцистом (окремо, довга пам'ять, з доказами)</h3><div class="chat md" id="pchat" style="max-height:520px"></div>
    <div class="row"><textarea id="pin" placeholder="Питання Публіцисту… (Enter — надіслати). Він читає все, крім секретів, і показує файли-докази."></textarea><button onclick="psend()">Спитати</button></div></div>
@@ -602,7 +606,7 @@ async function refresh(){try{const j=await(await fetch('/api/status')).json();
  archPaused=!!j.archant_paused;renderArch();document.getElementById('archrow').style.display=j.is_archant?'none':'';
  document.getElementById('bar').innerHTML='<span class="pill '+(j.engine=='живий'?'ok':'warn')+'"><span class="dot'+(j.engine=='живий'?'':' off')+'"></span>рушій: '+j.engine+'</span><span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span><span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+'/'+j.tickets_closed+'</span><span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубл.':'—')+'</span>';
  if(j.activity){document.getElementById('activity').innerHTML=Object.entries(j.activity).map(([k,v])=>'<span><b>'+k+':</b> '+v+'</span>').join('');}}catch(e){}
- try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam','testers','railway'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
+ try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam','testers','railway','selfheal'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
   const t=await(await fetch('/api/tickets')).json();document.getElementById('tickets').textContent=(t.items||[]).join('\n')||'Відкритих квитків немає.';}catch(e){}}
 function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function inl(t){return esc(t).replace(/&lt;br\s*\/?&gt;/gi,'<br>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');}

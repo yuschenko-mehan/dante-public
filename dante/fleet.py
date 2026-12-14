@@ -1,0 +1,280 @@
+"""Fleet doctor: keeps the Railway's remote AI fleet alive without the author.
+Лікар парку: тримає хмарний парк ШІ Залізниці живим без автора.
+
+Every cycle / кожен цикл:
+  1. probe every free provider (short call); write outbox/models-check.json (the web "Моделі" card reads it)
+  2. DEAD (404 / "no longer available" / "not a valid model"): own models -> removed from models.json
+     (copy kept in train/models-removed.json); built-in -> closed on the railway for 30 days
+  3. DAILY CAP (OpenRouter "free-models-per-day"): ALL tracks of that service closed until 00:05 UTC —
+     no wasted calls, they come back by themselves after the reset
+  4. DISCOVER new free models from the services we already have keys for (Groq, OpenRouter :free, Gemini),
+     probe them and add the ones that answer (paid=False) — so dead tracks are replaced automatically
+  5. local: warm up Ollama models (load into memory), restart FreeLLMAPI via its scheduled task
+  6. report -> outbox/fleet-report.md + self-heal-report.md
+Never: paid models, money, keys in logs. / Ніколи: платні моделі, гроші, ключі в журналах.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+D = Path(r"C:\DANTE")
+OUT = D / "outbox"
+CHK = OUT / "models-check.json"
+REMOVED = D / "train" / "models-removed.json"
+REPORT = OUT / "fleet-report.md"
+MAX_NEW = 8                      # EN: probes of new models per cycle (save quota) / UA: проб нових за цикл
+DEAD_WORDS = ("no longer available", "not a valid model", "model_not_found", "does not exist",
+              "is not found", "decommissioned", "not supported")
+SKIP_IDS = ("whisper", "guard", "tts", "playai", "embed", "orpheus", "image", "vision-preview", "audio", "imagen",
+            "veo", "aqa", "learnlm")
+
+
+def _now_utc_reset() -> float:
+    t = time.time()
+    return (t // 86400 + 1) * 86400 + 300      # EN: next 00:05 UTC / UA: наступна 00:05 UTC
+
+
+def _get(url: str, key: str | None = None, timeout=25):
+    h = {"User-Agent": "DANTE-fleet"}
+    if key:
+        h["Authorization"] = f"Bearer {key}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def probe(p, s) -> dict:
+    from dante.llm import OpenAICompatibleLLM
+    t = time.time()
+    try:
+        r = OpenAICompatibleLLM(p, s).complete("Answer with one word.", "Say: OK", max_tokens=300,
+                                               timeout_s=60, retries=1)
+        txt = (r.content or "").strip()
+        return {"ok": bool(txt), "res": f"✅ відповіла за {time.time()-t:.1f}с" if txt else "⚠️ порожня відповідь",
+                "when": time.strftime("%H:%M"), "kind": "ok" if txt else "empty"}
+    except Exception as e:
+        m = str(e)
+        low = m.lower()
+        if any(w in low for w in DEAD_WORDS) or "http 404" in low:
+            kind = "dead"
+        elif "per-day" in low or "per day" in low or "free-models-per-day" in low:
+            kind = "daily"
+        elif any(x in low for x in ("402", "429", "quota", "rate")):
+            kind = "quota"
+        elif "no api key" in low:
+            kind = "nokey"
+        else:
+            kind = "error"
+        return {"ok": False, "res": f"❌ {kind}: {m[:90]}", "when": time.strftime("%H:%M"), "kind": kind}
+
+
+def _slug(prefix: str, mid: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", mid.lower().split("/")[-1].replace(":free", "")).strip("-")
+    return (prefix + s)[:31].rstrip("-")
+
+
+def discover(s) -> list[dict]:
+    """EN: candidate free models from services we already have keys for. / UA: кандидати з наших сервісів."""
+    have = {(p.base_url.rstrip("/"), p.model) for p in s.providers}
+    names = {p.name for p in s.providers}
+    keyed = {}
+    for p in s.providers:
+        try:
+            if p.api_key and not p.paid:
+                keyed.setdefault(p.base_url.rstrip("/"), (p.api_key_env, p.api_key))
+        except Exception:
+            pass
+    cands = []
+
+    def add(prefix, base, mid, env):
+        if (base, mid) in have or any(x in mid.lower() for x in SKIP_IDS):
+            return
+        n = _slug(prefix, mid)
+        if n in names or len(n) < 3:
+            return
+        names.add(n)
+        cands.append({"name": n, "base_url": base, "model": mid, "key_env": env, "needs_key": True, "paid": False,
+                      "note": "знайшов лікар парку " + time.strftime("%Y-%m-%d")})
+    for base, (env, key) in keyed.items():
+        try:
+            if "groq.com" in base:
+                for m in _get(base + "/models", key).get("data", []):
+                    if m.get("active", True):
+                        add("gq-", base, m["id"], env)
+            elif "openrouter.ai" in base:
+                for m in _get(base + "/models").get("data", []):
+                    if str(m.get("id", "")).endswith(":free"):
+                        add("or-", base, m["id"], env)
+            elif "generativelanguage" in base:
+                for m in _get(base + "/models", key).get("data", []):
+                    mid = str(m.get("id", "")).replace("models/", "")
+                    if ("flash" in mid or "gemma" in mid) and "tts" not in mid:
+                        add("gm-", base, mid, env)
+        except Exception as e:
+            log_line(f"⚠️ лікар парку: не прочитав список моделей {base[:40]}: {type(e).__name__}")
+    return cands
+
+
+def log_line(text: str) -> None:
+    try:
+        rep = OUT / "self-heal-report.md"
+        new = not rep.exists()
+        with rep.open("a", encoding="utf-8") as f:
+            if new:
+                f.write("# Самолікування Данте / DANTE self-heal report\n\n")
+            f.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {text}\n")
+    except Exception:
+        pass
+
+
+def _act(text: str) -> None:
+    try:
+        (OUT / "activity").mkdir(parents=True, exist_ok=True)
+        (OUT / "activity" / "scout.txt").write_text(text[:200], encoding="utf-8")
+    except Exception:
+        pass
+
+
+def local_fixes(s) -> list[str]:
+    notes = []
+    for p in s.providers:
+        if not p.base_url.startswith("http://127.0.0.1:11434"):
+            continue
+        try:
+            body = json.dumps({"model": p.model, "prompt": "hi", "keep_alive": "60m", "stream": False}).encode()
+            urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:11434/api/generate", data=body,
+                                   headers={"Content-Type": "application/json"}), timeout=300).read(200)
+            notes.append(f"{p.name}: прогріто (тримається в пам'яті 60 хв)")
+        except Exception as e:
+            notes.append(f"{p.name}: прогрів не вдався ({type(e).__name__})")
+    # EN: Writer needs DANTE's own Chrome with CDP on 9333 (author's chat logins live in that profile).
+    # UA: Писарю потрібен власний Chrome Данте з CDP на 9333 (входи автора в чати — у цьому профілі).
+    try:
+        urllib.request.urlopen("http://127.0.0.1:9333/json/version", timeout=4)
+        notes.append("Chrome Данте для Писаря: живий")
+    except Exception:
+        ch = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        if Path(ch).exists():
+            subprocess.Popen([ch, "--remote-debugging-port=9333", r"--user-data-dir=C:\DANTE\chrome-dante", "--no-first-run",
+                              "--no-default-browser-check", "--disable-background-timer-throttling",
+                              "--disable-renderer-backgrounding", "--start-minimized", "https://chatgpt.com"])
+            notes.append("Chrome Данте для Писаря: піднято (згорнуто)")
+            log_line("✍️ Писар: Chrome Данте (9333) був вимкнений — підняв згорнутим")
+    try:
+        urllib.request.urlopen("http://127.0.0.1:3001/v1/models", timeout=5)
+        notes.append("freellmapi: живий")
+    except Exception:
+        r = subprocess.run("schtasks /run /tn FreeLLMAPI", shell=True, capture_output=True, text=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        time.sleep(20)
+        try:
+            urllib.request.urlopen("http://127.0.0.1:3001/v1/models", timeout=5)
+            notes.append("freellmapi: піднято через завдання FreeLLMAPI")
+        except Exception:
+            notes.append("freellmapi: не піднявся (" + (r.stdout + r.stderr).strip()[:80] + ")")
+    return notes
+
+
+def heal() -> dict:
+    from dante import models_hub, railway
+    from dante.config import MODELS_FILE, load_settings
+    s = load_settings()
+    hub = {m["name"] for m in models_hub.load(MODELS_FILE)}
+    rep = [f"# Лікар парку — {time.strftime('%Y-%m-%d %H:%M')}", ""]
+    rep += ["## Локальні"] + ["- " + n for n in local_fixes(s)] + [""]
+    chk, dead, daily, ok = {}, [], set(), []
+    for p in s.providers:
+        if p.paid:
+            continue
+        if not railway.is_open(p.name):
+            chk[p.name] = {"ok": False, "res": "⏸ відпочиває (квота/ліміт) — не витрачаю запит", "when": time.strftime("%H:%M"),
+                           "kind": "rest"}
+            continue
+        _act(f"перевіряю {p.name}")
+        r = probe(p, s)
+        chk[p.name] = r
+        if r["kind"] == "ok":
+            ok.append(p.name)
+        elif r["kind"] == "dead":
+            dead.append(p)
+        elif r["kind"] == "daily":
+            daily.add(p.base_url.rstrip("/"))
+    # DEAD
+    removed = json.loads(REMOVED.read_text(encoding="utf-8")) if REMOVED.exists() else []
+    for p in dead:
+        if p.name in hub:
+            entry = next((m for m in models_hub.load(MODELS_FILE) if m["name"] == p.name), None)
+            if entry:
+                removed.append({**entry, "removed": time.strftime("%Y-%m-%d"), "why": chk[p.name]["res"][:120]})
+            models_hub.remove(MODELS_FILE, p.name)
+            log_line(f"🗑️ модель **{p.name}** зникла в сервісі (404) — прибрав з парку (копія в train\\models-removed.json)")
+        else:
+            railway.mark_exhausted(p.name, cooldown_s=30 * 86400)
+            log_line(f"🚧 вбудована модель **{p.name}** зникла в сервісі — колію закрито на 30 днів")
+    REMOVED.parent.mkdir(parents=True, exist_ok=True)
+    REMOVED.write_text(json.dumps(removed, ensure_ascii=False, indent=1), encoding="utf-8")
+    # DAILY CAP
+    reset = _now_utc_reset()
+    for p in s.providers:
+        if p.base_url.rstrip("/") in daily:
+            railway.mark_exhausted(p.name, cooldown_s=max(600, int(reset - time.time())))
+    if daily:
+        log_line(f"⏳ денний ліміт безкоштовних запитів у {', '.join(sorted(daily))} — усі їхні колії відпочивають до 00:05 UTC "
+                 f"(без марних запитів), далі повернуться самі")
+    # DISCOVER
+    added = []
+    for c in discover(s)[:MAX_NEW * 3]:
+        if len(added) >= MAX_NEW:
+            break
+        try:
+            models_hub.upsert(MODELS_FILE, c)
+        except ValueError:
+            continue
+        s2 = load_settings()
+        p = next((x for x in s2.providers if x.name == c["name"]), None)
+        r = probe(p, s2) if p else {"ok": False, "kind": "error", "res": "не завантажилась"}
+        chk[c["name"]] = r
+        if r["ok"]:
+            added.append(c["name"])
+            log_line(f"➕ нова безкоштовна модель **{c['name']}** ({c['model']}) відповіла — додав у парк Залізниці")
+        else:
+            models_hub.remove(MODELS_FILE, c["name"])
+    try:
+        old = json.loads(CHK.read_text(encoding="utf-8"))
+    except Exception:
+        old = {}
+    old.update(chk)
+    CHK.write_text(json.dumps(old, ensure_ascii=False, indent=1), encoding="utf-8")
+    rep += [f"## Підсумок", f"- відповідають: {len(ok) + len(added)} ({', '.join(ok + added)})",
+            f"- прибрано мертвих: {len(dead)} ({', '.join(p.name for p in dead) or '—'})",
+            f"- денний ліміт (відпочивають до 00:05 UTC): {', '.join(sorted(daily)) or '—'}",
+            f"- нових додано: {len(added)} ({', '.join(added) or '—'})", "", "## Кожна модель"]
+    rep += [f"- {n}: {v['res']}" for n, v in sorted(chk.items())]
+    REPORT.write_text("\n".join(rep), encoding="utf-8")
+    _act(f"парк: живих {len(ok) + len(added)}, нових {len(added)}, мертвих прибрано {len(dead)}")
+    log_line(f"🩺 лікар парку: живих колій {len(ok) + len(added)}, нових {len(added)}, мертвих прибрано {len(dead)}, "
+             f"на денному ліміті сервісів {len(daily)}")
+    return {"ok": ok, "added": added, "dead": [p.name for p in dead], "daily": sorted(daily)}
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    # EN: full fleet check at most every 3 h (free daily caps!), unless forced. / UA: не частіше ніж раз на 3 год.
+    if "force" not in argv and REPORT.exists() and time.time() - REPORT.stat().st_mtime < 3 * 3600:
+        print("fleet: checked recently — skip")
+        return 0
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    print(json.dumps(heal(), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

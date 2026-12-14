@@ -19,18 +19,20 @@ D = Path(r"C:\DANTE")
 OUT = D / "outbox"
 
 
-def _model_say(system: str, user: str) -> str:
+def _model_say(system: str, user: str, max_tokens: int = 600) -> str:
     # EN: first free provider that answers (local first). / UA: перший безкоштовний, що відповість.
     try:
         from dante.config import load_settings
         from dante.llm import OpenAICompatibleLLM
         s = load_settings()
-        provs = sorted(s.active_providers(), key=lambda p: 0 if p.base_url.startswith("http://127.0.0.1") else 1)
+        local_first = max_tokens <= 600
+        provs = sorted(s.active_providers(), key=lambda p: (0 if p.base_url.startswith("http://127.0.0.1") else 1)
+                       if local_first else (0 if "gemini" in p.name else 1))
         for p in provs:
             if getattr(p, "paid", False):
                 continue
             try:
-                r = OpenAICompatibleLLM(p, s).complete(system, user, max_tokens=600, timeout_s=90, retries=1)
+                r = OpenAICompatibleLLM(p, s).complete(system, user, max_tokens=max_tokens, timeout_s=240, retries=1)
                 t = getattr(r, "content", "").strip()
                 if t:
                     return t
@@ -48,10 +50,17 @@ def publicist() -> None:
              "багатьма безкоштовними ШІ; естафета потягів між моделями з обходом вичерпаних квот; бригади, "
              "критик, тестувальники, Майстер; публічний репозиторій github.com/yuschenko-mehan/dante-public; "
              "двомовний EN+UA. Статей, публікацій і грантів у проєкту ПОКИ НЕМАЄ.")
-    ask = (facts + "\n\nДай стислий звіт публіциста українською: 3-5 конкретних ПРОПОЗИЦІЙ просування — "
-           "куди подати статтю (журнали відкритого доступу), кут подачі, які гранти на open-source ШІ варто "
-           "перевірити, наступний крок аутрічу. Не вигадуй фактів: нічого не описуй як уже зроблене.")
-    txt = _model_say("Ти — чесний публіцист проєкту ДАНТЕ. Ніколи не вигадуєш досягнень.", ask) or (
+    # EN: author's rule (2026-12-14): at least 10 proposals WORLDWIDE, each with analysis WHY THERE and WHAT exactly.
+    # UA: правило автора (14.12.2026): мінімум 10 пропозицій ПО ВСЬОМУ СВІТУ, з аналізом ЧОМУ САМЕ ТАМ і ЩО САМЕ.
+    ask = (facts + "\n\nЗвіт публіциста українською: щонайменше 10 ПРОПОЗИЦІЙ по всьому світу (різні країни/регіони: "
+           "Україна, ЄС, США, Велика Британія, Азія, міжнародні фонди й конференції; журнали відкритого доступу, гранти на "
+           "open-source та ШІ, конкурси, конференції, спільноти, медіа). Для КОЖНОЇ — таблиця або блок: 1) куди саме (назва, "
+           "країна, посилання, якщо знаєш напевно); 2) ЩО САМЕ подати (стаття/заявка/демо/доповідь, кут подачі); 3) ЧОМУ САМЕ "
+           "ТАМ — аналіз відповідності ДАНТЕ (тематика, вимоги, аудиторія, шанс); 4) ризики й що треба підготувати; "
+           "5) орієнтовний наступний крок. Наприкінці — рейтинг топ-3 з обґрунтуванням. Не вигадуй фактів про ДАНТЕ: нічого "
+           "не описуй як уже зроблене; якщо не впевнений у дедлайні чи сумі — так і пиши «перевірити».")
+    txt = _model_say("Ти — чесний публіцист проєкту ДАНТЕ і аналітик можливостей у світі. Ніколи не вигадуєш "
+                     "досягнень; кожну пропозицію обґрунтовуєш.", ask, max_tokens=6000) or (
         "Публіцист (резерв — моделі недоступні зараз):\n"
         "- Підготувати чернетку статті про автономний складач коду (новизна: конструктор конструкторів).\n"
         "- Націлитись на журнали відкритого доступу з DOAJ (Software/AI).\n"
