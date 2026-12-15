@@ -1,76 +1,162 @@
-"""Knyaz-ant self-heal guard: keeps the pult and the web panel alive on a node (laptop).
-Сторож Князя-мурахи: тримає живими пульт і веб-панель на вузлі (ноуті).
+# -*- coding: utf-8 -*-
+"""Knyaz-ant guard (every 15 min + at logon, runs ON BATTERY too).
+Сторож Князя-мурахи (кожні 15 хв і при вході; працює й від батареї).
 
-EN: run by the scheduled task DANTE-Knyaz-guard every 15 min and at logon, via pythonw (no windows;
-    some laptops forbid python.exe from Task Scheduler with 0x80070005, pythonw works).
-UA: запускає завдання DANTE-Knyaz-guard кожні 15 хв і при вході, через pythonw (без вікон;
-    на деяких ноутах python.exe з планувальника заборонений 0x80070005, а pythonw працює).
-"""
-from __future__ import annotations
+EN: 1) pult/web down -> start (pythonw; python.exe from the scheduler is denied on this laptop)
+    2) battery saver: on battery -> 2 parallel jobs, no idle training, archant support paused (reason "battery");
+       back on AC -> previous settings restored, support resumed only if WE paused it
+    3) once a day: newer version on GitHub -> self-update via knyaz_update4.py (pure Python, with rollback)
+UA: 1) пульт/веб упали -> підняти; 2) від батареї -> 2 паралельні завдання, без навчання, підтримку арханта
+    призупинено (причина «battery»); від мережі -> як було, підтримку відновлено, лише якщо призупиняли ми;
+    3) раз на добу: на GitHub новіша версія -> самооновлення knyaz_update4.py (з відкатом)."""
+import ctypes, json, os, re, subprocess, sys, time, urllib.request
 
-import os
-import subprocess
-import sys
-import time
-import urllib.request
-from pathlib import Path
-
-BASE = Path(r"C:\DANTE")
-PKG = BASE / "dante"
-OUT = BASE / "outbox"
-LOG = OUT / "knyaz-guard.log"
-WEB = "http://127.0.0.1:48100/api/status"
+PKG = r'C:\DANTE\dante'
+OUT = r'C:\DANTE\outbox'
+IDLE = PKG + r'\idle.json'
+IDLE_AC = PKG + r'\idle-ac.json'
+STATE = OUT + r'\knyaz-guard-state.json'
+os.environ['PYTHONPATH'] = PKG
+sys.path.insert(0, PKG)
+notes = []
 
 
-def log(msg: str) -> None:
+def log(m):
+    notes.append(m)
+
+
+def pult_ok():
     try:
-        OUT.mkdir(parents=True, exist_ok=True)
-        with LOG.open("a", encoding="utf-8") as f:
-            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+        hb = open(OUT + r'\pult.heartbeat', encoding='utf-8', errors='ignore').read().strip()
+        return (time.time() - time.mktime(time.strptime(hb, '%Y-%m-%d %H:%M:%S'))) < 200
+    except Exception:
+        return False
+
+
+def web_ok():
+    try:
+        return urllib.request.urlopen('http://127.0.0.1:48100/api/status', timeout=5).status == 200
+    except Exception:
+        return False
+
+
+def on_battery():
+    class S(ctypes.Structure):
+        _fields_ = [('ACLineStatus', ctypes.c_byte), ('BatteryFlag', ctypes.c_byte), ('BatteryLifePercent', ctypes.c_byte),
+                    ('SystemStatusFlag', ctypes.c_byte), ('BatteryLifeTime', ctypes.c_ulong), ('BatteryFullLifeTime', ctypes.c_ulong)]
+    s = S()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(s)):
+        return False, -1
+    return s.ACLineStatus == 0, s.BatteryLifePercent & 0xFF
+
+
+def jload(p, d):
+    try:
+        return json.load(open(p, encoding='utf-8'))
+    except Exception:
+        return d
+
+
+def jsave(p, o):
+    json.dump(o, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+
+
+def cycle():
+    global notes
+    notes = []
+    st = jload(STATE, {})
+    # 1) self-heal
+    if not pult_ok():
+        subprocess.Popen('start "" pythonw -m dante.pult', shell=True, cwd=PKG); log('pult started')
+    if not web_ok():
+        subprocess.Popen('start "" pythonw -m dante web', shell=True, cwd=PKG); log('web started')
+    # 2) battery saver
+    bat, pct = on_battery()
+    try:
+        from dante import archant
+    except Exception:
+        archant = None
+    if bat and not st.get('battery'):
+        cur = jload(IDLE, {})
+        if cur:
+            jsave(IDLE_AC, cur)
+        jsave(IDLE, {**cur, 'enabled': False, 'busy_parallel': 2, 'train_every_minutes': 1440})
+        if archant and not archant.paused():
+            archant.set_paused(True, reason='battery')
+            st['paused_by_guard'] = True
+        st['battery'] = True
+        log(f'battery {pct}% -> saver ON (2 jobs, no training, archant support paused)')
+    elif not bat and st.get('battery'):
+        ac = jload(IDLE_AC, None)
+        if ac:
+            jsave(IDLE, ac)
+        if archant and st.get('paused_by_guard'):
+            archant.set_paused(False, reason='ac power')
+        st['battery'] = False
+        st['paused_by_guard'] = False
+        log('AC power -> saver OFF, settings restored')
+    # 3) daily self-update from GitHub
+    if time.time() - st.get('upd_check', 0) > 86400 and not (bat and 0 <= pct < 30):
+        st['upd_check'] = time.time()
+        try:
+            raw = urllib.request.urlopen('https://raw.githubusercontent.com/yuschenko-mehan/dante-public/main/dante/__init__.py',
+                                         timeout=30).read().decode('utf-8')
+            new = re.search(r'__version__ = "([^"]+)"', raw).group(1)
+            cur = re.search(r'__version__ = "([^"]+)"', open(PKG + r'\dante\__init__.py', encoding='utf-8').read()).group(1)
+            if tuple(map(int, new.split('.'))) > tuple(map(int, cur.split('.'))):
+                subprocess.Popen('start "" pythonw C:\\DANTE\\knyaz_update4.py', shell=True, cwd=r'C:\DANTE')
+                log(f'update {cur} -> {new} started')
+            else:
+                log(f'version {cur} is current')
+        except Exception as e:
+            log(f'update check failed: {type(e).__name__}')
+    jsave(STATE, st)
+    try:
+        open(OUT + r'\knyaz-guard.log', 'a', encoding='utf-8').write(
+            time.strftime('%Y-%m-%d %H:%M') + ' ' + ('; '.join(notes) if notes else 'ok') + '\n')
+        os.makedirs(OUT + r'\activity', exist_ok=True)
+        open(OUT + r'\activity\keepalive.txt', 'w', encoding='utf-8').write(
+            ('від батареї %d%% — ощадний режим' % pct if bat else 'від мережі') + ('; ' + '; '.join(notes) if notes else ''))
     except Exception:
         pass
 
 
-def pythonw() -> str:
-    # EN: pythonw next to the running interpreter, else plain name. / UA: pythonw поруч із поточним python.
-    p = Path(sys.executable).with_name("pythonw.exe")
-    return str(p) if p.exists() else "pythonw"
+LOCK = OUT + r'\knyaz-guard.pid'
 
 
-def start(args: list[str]) -> None:
-    env = dict(os.environ, PYTHONPATH=str(PKG), PYTHONIOENCODING="utf-8")
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    subprocess.Popen([pythonw(), *args], cwd=str(PKG), env=env, creationflags=flags,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-
-
-def pult_alive() -> bool:
-    hb = OUT / "pult.heartbeat"
+def _alive(pid):
     try:
-        return time.time() - hb.stat().st_mtime < 200
-    except OSError:
-        return False
-
-
-def web_alive() -> bool:
-    try:
-        urllib.request.urlopen(WEB, timeout=5).read(64)
-        return True
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return code.value == 259                                        # STILL_ACTIVE
     except Exception:
         return False
 
 
-def main() -> int:
-    if not pult_alive():
-        log("pult down -> start / пульт впав -> піднімаю")
-        start(["-m", "dante.pult"])
-    if not web_alive():
-        log("web down -> start / веб впав -> піднімаю")
-        start(["-m", "dante", "web"])
-    else:
-        log("ok")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == '__main__':
+    # EN: resident mode (default): one instance, a cycle every 15 min — works on battery, no Task Scheduler needed
+    #     (the scheduler on this laptop refuses battery runs and our task can't be re-registered: Access denied).
+    # UA: постійний режим (типово): один екземпляр, цикл кожні 15 хв — працює від батареї без планувальника.
+    if '--once' in sys.argv:
+        cycle()
+        sys.exit(0)
+    try:
+        old = int(open(LOCK).read().strip())
+        if old != os.getpid() and _alive(old):
+            sys.exit(0)
+    except Exception:
+        pass
+    open(LOCK, 'w').write(str(os.getpid()))
+    while True:
+        try:
+            cycle()
+        except Exception as e:
+            try:
+                open(OUT + r'\knyaz-guard.log', 'a', encoding='utf-8').write(time.strftime('%Y-%m-%d %H:%M') + f' cycle error {e!r}\n')
+            except Exception:
+                pass
+        time.sleep(900)

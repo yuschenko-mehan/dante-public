@@ -199,6 +199,42 @@ def _subjects() -> list[tuple[str, str]]:
 _JSON = re.compile(r"\{.*\}", re.S)
 
 
+def web_tour() -> list[tuple[str, str]]:
+    """EN: walk the live web panel like a person: every card/endpoint, ask real questions, collect what a user sees.
+       UA: пройти живу веб-панель як людина: кожна картка/ендпоінт, справжні питання, зібрати те, що бачить людина."""
+    base = _web_base()
+    if not base:
+        return []
+    tour = []
+    gets = [("головна сторінка", "/"), ("стан", "/api/status"), ("звіти (картки)", "/api/reports"),
+            ("монітори агентів", "/api/monitors"), ("моделі ШІ", "/api/models"), ("вікно проєктів", "/api/projects"),
+            ("історія розмови з Публіцистом", "/api/publicist/history")]
+    for title, path in gets:
+        try:
+            st, body = _http_get(base + path, timeout=30)
+            txt = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+            if path == "/":
+                txt = re.sub(r"<script.*?</script>|<style.*?</style>", "", txt, flags=re.S)
+                txt = re.sub(r"<[^>]+>", " ", txt)
+                txt = re.sub(r"\s+", " ", txt)
+            tour.append((f"веб як людина: {title} ({path})", f"HTTP {st}\n{txt[:2500]}"))
+        except Exception as e:
+            tour.append((f"веб як людина: {title} ({path})", f"НЕ ВІДКРИЛОСЬ: {e}"))
+    posts = [("чат з Керманичем", "/api/ask", {"msg": "Привіт! Що ти вмієш і як дати тобі задачу на код?"}),
+             ("розмова з Публіцистом", "/api/publicist/ask", {"msg": "Дай 2 конкретні пропозиції просування ДАНТЕ з доказами."})]
+    for title, path, obj in posts:
+        try:
+            st, body = _http_post(base + path, obj, timeout=300)
+            try:
+                ans = json.loads(body).get("answer", "")
+            except Exception:
+                ans = str(body)
+            tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nВідповідь (HTTP {st}):\n{ans[:2500]}"))
+        except Exception as e:
+            tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nНЕ ВІДПОВІЛО: {e}"))
+    return tour
+
+
 def _judge(llm, title: str, content: str) -> dict:
     """EN: one tester judges one artifact like a picky user. Returns a defensive verdict dict.
        UA: один тестувальник оцінює один артефакт як прискіпливий користувач."""
@@ -274,7 +310,7 @@ def _cool_touch():
         pass
 
 
-def run(light: bool = False) -> dict:
+def run(light: bool = False, human: bool = False) -> dict:
     """EN: probe the web always; judge artifacts with the crew (skipped in light mode within cooldown);
        file tickets for real defects; write the dashboard report. / UA: завжди тикаємо веб; оцінка —
        з гальмом у light-режимі; реальний брак → квитки; пишемо звіт для дашборда."""
@@ -283,11 +319,12 @@ def run(light: bool = False) -> dict:
     panels: list[dict] = []
     filed = 0
     crew = []
-    judged = (not light) or _cool_ok()
+    judged = human or (not light) or _cool_ok()
     if judged:
         crew = _crew()
         if crew:
-            for title, content in _subjects():
+            subjects = list(_subjects()) + (web_tour() if (human or not light) else [])
+            for title, content in subjects:
                 p = _panel(title, content, crew)
                 panels.append(p)
                 if p["real_defect"] and p["defect"]:
@@ -340,7 +377,8 @@ def main(argv=None) -> int:
     import sys
     argv = sys.argv[1:] if argv is None else argv
     light = bool(argv) and argv[0] == "light"
-    run(light=light)
+    human = bool(argv) and argv[0] == "human"     # EN: full walk of the web like a person / UA: повний обхід як людина
+    run(light=light, human=human)
     return 0
 
 

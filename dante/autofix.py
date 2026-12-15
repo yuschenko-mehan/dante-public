@@ -197,6 +197,32 @@ def enqueue() -> list[str]:
         st["seen"][f["key"]] = t["id"]
         added.append(t["id"])
         log(f"🔎 {f['src']}: «{f['key'][:80]}» -> задача Залізниці **{t['id']}**")
+    # EN: NEVER IDLE — nothing new broke and everything on the line is accepted -> take the next roadmap level.
+    # UA: БЕЗ ПРОСТОЮ — нового збою нема й усе прийнято -> беремо наступний рівень дорожньої карти.
+    if not added:
+        status = _j(OUT / "train-status.json", {})
+        open_ids = [t["id"] for t in tasks if not status.get(t["id"], {}).get("accepted")]
+        if len(open_ids) <= 2:
+            road = _j(D / "train" / "roadmap.json", {}).get("items", [])
+            for it in road:
+                if it["id"] in have or not status.get(it.get("after", ""), {}).get("accepted"):
+                    continue
+                base = PROJ / it["after"] / f"{it['after']}.py"
+                if base.exists():
+                    (PROJ / it["id"]).mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(base, PROJ / it["id"] / base.name)   # EN: so `import <after>` works in tests
+                t = {"id": it["id"], "goal": it["goal"], "src": str(base),
+                     "steps": [{"id": "code", "out": f"{it['id']}.py", "user": (
+                         it["goal"] + f"\n\nНапиши модуль {it['id']}.py (стандартна бібліотека + numpy/cv2/ezdxf, якщо треба). "
+                         f"Спирайся на готовий модуль {it['after']}.py (поданий нижче) — імпортуй його як `import {it['after']}`, "
+                         "не копіюй. Без камери/мікрофона/плати без явної згоди (параметр confirm).")},
+                               {"id": "tests", "out": f"test_{it['id']}.py", "needs": ["code"], "user": (
+                         f"Напиши test_{it['id']}.py для {it['id']}.py. Імпортуй як `import {it['id']}`. " + TESTS)}]}
+                tasks.append(t)
+                have.add(t["id"])
+                added.append(t["id"])
+                log(f"🧭 без простою: усе прийнято — беру з дорожньої карти **{it['id']}** ({it['goal'][:80]})")
+                break
     _w(BACKLOG, tasks)
     _w(STATE, st)
     return added

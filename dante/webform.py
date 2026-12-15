@@ -199,6 +199,10 @@ PLANNED = [
     ("keyguard",    "Безпечник / сторож ключів", ["keyguard*"]),
     ("dispatch",    "Диспетчер естафети",   ["relay_dispatch*"]),
     ("editor",      "Перекладач-редактор",  ["doc_editor*"]),
+    ("radist",      "Радист (звук/радіо/ультразвук для точних вимірів)", ["radist*"]),
+    ("cad_trainer", "Тренер Зору на САПР (DXF/Autodesk, OpenSCAD)", ["cad_trainer*", "vision-cad-bench*"]),
+    ("arduino_lab", "Arduino-лабораторія", ["arduino_lab*", "*.ino"]),
+    ("scan3d",      "3D з камери (Зір + Писар)", ["scan3d*", "*.stl"]),
 ]
 
 
