@@ -180,7 +180,8 @@ def _subjects() -> list[tuple[str, str]]:
             if path.exists():
                 t = path.read_text(encoding="utf-8", errors="ignore").strip()
                 if t:
-                    subs.append((title, t[:limit]))
+                    subs.append((title, t[:limit] + ("\n[…далі обрізано ТЕСТУВАЛЬНИКОМ лише для стислості — це НЕ брак Данте]"
+                                                     if len(t) > limit else "")))
         except Exception:
             pass
 
@@ -191,7 +192,7 @@ def _subjects() -> list[tuple[str, str]]:
             grab(f"навчання ({trains[0].name})", trains[0])
     except Exception:
         pass
-    grab("звіт публіциста", OUT / "publicist-report.md")
+    grab("звіт публіциста", OUT / "publicist-report.md", limit=12000)
     grab("ранковий промінь", OUT / "dante-promin.md")
     return subs
 
@@ -217,7 +218,16 @@ def web_tour() -> list[tuple[str, str]]:
                 txt = re.sub(r"<script.*?</script>|<style.*?</style>", "", txt, flags=re.S)
                 txt = re.sub(r"<[^>]+>", " ", txt)
                 txt = re.sub(r"\s+", " ", txt)
-            tour.append((f"веб як людина: {title} ({path})", f"HTTP {st}\n{txt[:2500]}"))
+            if path.startswith("/api/") and len(txt) > 6000:
+                # EN: give the judge the STRUCTURE of big JSON (valid, complete) instead of a cut string.
+                # UA: суддям — СТРУКТУРА великого JSON (повна й валідна), а не обрізаний рядок.
+                try:
+                    obj = json.loads(txt)
+                    txt = "JSON валідний, повний. Ключі: " + ", ".join(obj.keys()) + "; розміри: " + ", ".join(
+                        f"{k}={len(v)}" for k, v in obj.items() if isinstance(v, (list, dict, str))) + "\nПочаток: " + txt[:3000]
+                except Exception:
+                    txt = txt[:6000]
+            tour.append((f"веб як людина: {title} ({path})", f"HTTP {st}\n{txt[:7000]}" + ("\n[…далі обрізано ТЕСТУВАЛЬНИКОМ лише для стислості — це НЕ брак Данте]" if len(txt) > 7000 else "")))
         except Exception as e:
             tour.append((f"веб як людина: {title} ({path})", f"НЕ ВІДКРИЛОСЬ: {e}"))
     posts = [("чат з Керманичем", "/api/ask", {"msg": "Привіт! Що ти вмієш і як дати тобі задачу на код?"}),
@@ -229,7 +239,8 @@ def web_tour() -> list[tuple[str, str]]:
                 ans = json.loads(body).get("answer", "")
             except Exception:
                 ans = str(body)
-            tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nВідповідь (HTTP {st}):\n{ans[:2500]}"))
+            tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nВідповідь (HTTP {st}):\n{ans[:8000]}"
+                         + ("\n[…далі обрізано ТЕСТУВАЛЬНИКОМ лише для стислості — це НЕ брак Данте]" if len(ans) > 8000 else "")))
         except Exception as e:
             tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nНЕ ВІДПОВІЛО: {e}"))
     return tour
@@ -240,7 +251,8 @@ def _judge(llm, title: str, content: str) -> dict:
        UA: один тестувальник оцінює один артефакт як прискіпливий користувач."""
     system = ("Ти — прискіпливий тестувальник-людина (QA) проєкту ДАНТЕ. Твоя робота — знайти БРАК, "
               "який інші пропустили: результат, що виглядає готовим, але насправді хибний, неповний, "
-              "беззмістовний чи обірваний. Будь чесним і конкретним.")
+              "беззмістовний чи обірваний. Будь чесним і конкретним. Позначка «обрізано ТЕСТУВАЛЬНИКОМ» — НЕ брак. "
+              "Поточна дата — " + time.strftime("%Y-%m-%d") + ", вона правильна.")
     user = (f"Ось що Данте видав для «{title}». Оціни критично, ніби ти користувач, що цим користується.\n\n"
             f"---\n{content}\n---\n\n"
             "Відповідай САМЕ одним рядком JSON без пояснень: "

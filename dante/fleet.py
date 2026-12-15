@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -180,6 +181,87 @@ def local_fixes(s) -> list[str]:
     return notes
 
 
+# ---------------------------------------------------------------- local model scout
+# EN: scout for NEW local models (Ollama) that fit this PC (2 GB VRAM -> up to ~4B params), pull at most one per
+#     day when the disk has room, probe it and add it to the fleet if it answers. Author allowed installs (15.12).
+# UA: оглядач НОВИХ локальних моделей (Ollama), що влазять у цей ПК (2 ГБ відео -> до ~4B), не більше однієї на
+#     добу, якщо є місце на диску; перевірити й додати в парк, якщо відповідає. Автор дозволив встановлення 15.12.
+CURATED = ["qwen3:1.7b", "qwen3:4b", "llama3.2:3b", "phi4-mini", "gemma3:1b", "granite3.3:2b",
+           "deepseek-r1:1.5b", "smollm2:1.7b", "moondream", "qwen2.5-coder:1.5b", "qwen3-vl:2b", "gemma3n:e2b"]
+SMALL = re.compile(r"(^|[-:])(0\.5|1|1\.5|1\.7|2|3|3\.8|4|e2b|e4b|mini|tiny|small)b?($|[-:])", re.I)
+SCOUT = D / "train" / "local-scout.json"
+
+
+def _ollama_have() -> set:
+    try:
+        tags = json.loads(urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=10).read())
+        return {m["name"] for m in tags.get("models", [])} | {m["name"].split(":")[0] for m in tags.get("models", [])}
+    except Exception:
+        return set()
+
+
+def _newest_library() -> list[str]:
+    # EN: names from ollama.com/library sorted by newest (best effort). / UA: імена з бібліотеки Ollama, найновіші.
+    try:
+        html = urllib.request.urlopen(urllib.request.Request("https://ollama.com/library?sort=newest",
+                                      headers={"User-Agent": "DANTE-scout"}), timeout=20).read().decode("utf-8", "ignore")
+        return list(dict.fromkeys(re.findall(r'href="/library/([a-z0-9._-]+)"', html)))[:40]
+    except Exception:
+        return []
+
+
+def local_scout() -> list[str]:
+    st = json.loads(SCOUT.read_text(encoding="utf-8")) if SCOUT.exists() else {"tried": {}, "last_pull": 0}
+    notes = []
+    have = _ollama_have()
+    if not have:
+        return ["оглядач: Ollama не відповідає"]
+    new = _newest_library()
+    st["library_newest"] = new[:20]
+    cands = [c for c in CURATED if c not in have and c.split(":")[0] not in have and c not in st["tried"]]
+    # newest library names that are small by tag are tried as "<name>" only if they look small
+    cands += [n for n in new if SMALL.search(n) and n not in have and n not in st["tried"]][:5]
+    free_gb = shutil.disk_usage("C:\\").free / 2**30
+    if time.time() - st.get("last_pull", 0) < 20 * 3600 or not cands or free_gb < 25:
+        notes.append(f"оглядач: кандидатів {len(cands)}, вільно {free_gb:.0f} ГБ; наступне завантаження не раніше ніж через 20 год після попереднього")
+        SCOUT.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+        return notes
+    m = cands[0]
+    st["tried"][m] = time.strftime("%Y-%m-%d %H:%M")
+    st["last_pull"] = time.time()
+    SCOUT.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+    _act(f"оглядач: завантажую нову локальну модель {m}")
+    r = subprocess.run(f"ollama pull {m}", shell=True, capture_output=True, text=True, timeout=7200,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0:
+        notes.append(f"оглядач: {m} не завантажилась ({(r.stdout + r.stderr).strip()[-120:]})")
+        log_line(f"🔭 оглядач: нова модель {m} не завантажилась")
+        return notes
+    from dante import models_hub
+    from dante.config import MODELS_FILE, load_settings
+    name = _slug("ol-", m)
+    try:
+        models_hub.upsert(MODELS_FILE, {"name": name, "base_url": "http://127.0.0.1:11434/v1", "model": m,
+                                        "key_env": "", "needs_key": False, "paid": False,
+                                        "note": "оглядач нових моделей " + time.strftime("%Y-%m-%d")})
+        s2 = load_settings()
+        p = next((x for x in s2.providers if x.name == name), None)
+        res = probe(p, s2) if p else {"ok": False, "res": "не завантажилась"}
+    except Exception as e:
+        res = {"ok": False, "res": f"{type(e).__name__}: {e}"}
+    if res.get("ok"):
+        log_line(f"🔭 оглядач: нова локальна модель **{m}** завантажена, відповіла ({res['res']}) — додав у парк як {name}")
+        notes.append(f"оглядач: {m} додано як {name}")
+    else:
+        try:
+            models_hub.remove(MODELS_FILE, name)
+        except Exception:
+            pass
+        log_line(f"🔭 оглядач: {m} завантажена, але не відповіла ({res.get('res','')[:80]}) — у парк не додано")
+        notes.append(f"оглядач: {m} не відповіла")
+    return notes
+
+
 def heal() -> dict:
     from dante import models_hub, railway
     from dante.config import MODELS_FILE, load_settings
@@ -187,6 +269,10 @@ def heal() -> dict:
     hub = {m["name"] for m in models_hub.load(MODELS_FILE)}
     rep = [f"# Лікар парку — {time.strftime('%Y-%m-%d %H:%M')}", ""]
     rep += ["## Локальні"] + ["- " + n for n in local_fixes(s)] + [""]
+    try:
+        rep += ["## Оглядач нових локальних моделей"] + ["- " + n for n in local_scout()] + [""]
+    except Exception as e:
+        rep += [f"## Оглядач: помилка {type(e).__name__}", ""]
     chk, dead, daily, ok = {}, [], set(), []
     for p in s.providers:
         if p.paid:

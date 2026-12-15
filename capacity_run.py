@@ -1,3 +1,12 @@
+# EN: hide the console window at once (the scheduled task is admin-made, we can't make it hidden).
+# UA: одразу сховати вікно консолі (завдання створене адміністратором, сховати його ми не можемо).
+try:
+    import ctypes as _ct
+    _h = _ct.windll.kernel32.GetConsoleWindow()
+    if _h:
+        _ct.windll.user32.ShowWindow(_h, 0)
+except Exception:
+    pass
 """Daily AI capacity probe: one tiny request per FREE model, limits from response headers.
 Щоденний замір потужності: один крихітний запит до кожної БЕЗКОШТОВНОЇ моделі, ліміти з заголовків відповіді."""
 import datetime, json, sys, time, urllib.request

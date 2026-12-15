@@ -67,6 +67,7 @@ CLASS_TARGET = {"launcher": "launcher.py", "tester_web": "webform.py", "web": "w
                 "bench": "bench.py", "evidence": "webform.py", "vision": "vision.py", "kermanych": "kermanych.py",
                 "керманич": "kermanych.py", "train": "train.py", "relay": "relay.py", "testers": "testers.py", "api": "webform.py"}
 SENIOR = OUT / "needs-senior.md"
+INSTALLED = D / "train" / "autofix-installed.json"
 
 
 def symptom_class(key: str) -> str:
@@ -271,6 +272,19 @@ def integrate() -> list[str]:
         draft = PROJ / tid / Path(tgt).name
         if not draft.exists() or Path(tgt).name in NEVER:
             continue
+        # EN: already installed = same bytes in the engine. Before: overlapping cycles lost the state and the same
+        #     draft was re-installed 4 times (each with a full test run), possibly over newer fixes.
+        # UA: уже вбудовано = ті самі байти в рушії. Раніше цикли, що накладались, губили стан, і та сама чернетка
+        #     вбудовувалась 4 рази (щоразу з повним прогоном), можливо поверх новіших виправлень.
+        try:
+            if Path(tgt).read_bytes() == draft.read_bytes():
+                st["installed"][tid] = s.get("when")
+                continue
+            done_before = _j(INSTALLED, {})
+            if done_before.get(tid) == s.get("when"):
+                continue
+        except OSError:
+            pass
         BACKUP.mkdir(parents=True, exist_ok=True)
         bak = BACKUP / f"{Path(tgt).name}.{time.strftime('%Y%m%d-%H%M%S')}.bak"
         shutil.copy2(tgt, bak)
@@ -286,7 +300,10 @@ def integrate() -> list[str]:
             status[tid] = {**s, "accepted": False}
             _w(OUT / "train-status.json", status)
         st["installed"][tid] = s.get("when")
-    _w(STATE, st)
+        inst = _j(INSTALLED, {})
+        inst[tid] = s.get("when")
+        _w(INSTALLED, inst)                         # EN: separate file — no race with enqueue / UA: окремий файл
+    _w(STATE, {**_j(STATE, {}), "installed": {**_j(STATE, {}).get("installed", {}), **st["installed"]}})
     return done
 
 
