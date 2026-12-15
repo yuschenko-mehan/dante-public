@@ -1,10 +1,11 @@
-# DANTE 0.4.10 — 2026-12-15 (вечірній реліз силами Данте)
+# DANTE 0.4.11 — 2026-12-15 (вечірній реліз силами Данте)
 
 ## Встановлення / Install
-- **Повний Данте:** завантаж `DANTE-0.4.10.zip`, розпакуй у `C:\DANTE\dante`, запусти `install.bat`. Посібник для будь-якого ШІ — `AI-CONTROL.md`.
-- **Князь-мураха (ноут):** завантаж `DANTE-Knyaz-installer-0.4.10.zip`, розпакуй, запусти `INSTALL-KNYAZ.cmd`. Далі мураха оновлюється сама раз на добу.
+- **Повний Данте:** завантаж `DANTE-0.4.11.zip`, розпакуй у `C:\DANTE\dante`, запусти `install.bat`. Посібник для будь-якого ШІ — `AI-CONTROL.md`.
+- **Князь-мураха (ноут):** завантаж `DANTE-Knyaz-installer-0.4.11.zip`, розпакуй, запусти `INSTALL-KNYAZ.cmd`. Далі мураха оновлюється сама раз на добу.
 
 ## Зміни за день / Today
+- DANTE 0.4.10: evening release by DANTE
 - testers: never judge text they truncated themselves; JSON structure for big API answers; date is correct
 - DANTE 0.4.9: README + AI-CONTROL guide, testers walk the web like people, roadmap, new roles
 - roadmap: never-idle improvement; roles: Radist, CAD vision trainer, Arduino lab, 3D scan

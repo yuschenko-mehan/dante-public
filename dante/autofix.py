@@ -30,7 +30,8 @@ REPORT = OUT / "self-heal-report.md"
 PROJ = D / "projects"
 BACKUP = D / "_archive" / "autofix-backups"
 # EN: files autofix may never replace (secrets, money, publishing). / UA: що самолікування не чіпає ніколи.
-NEVER = {"keys.txt", "wallet.py", "budget.py", "github_pub.py", "github_ops.py", "flash_keys.py", "config.py"}
+NEVER = {"keys.txt", "wallet.py", "budget.py", "github_pub.py", "github_ops.py", "flash_keys.py", "config.py",
+         "autofix.py", "pult.py", "watchdog.py", "__main__.py", "cli.py"}
 MAX_NEW_PER_CYCLE = 4
 TESTS = "Тести pytest-стилю (функції test_*), tmp_path, без мережі, нічого поза tmp_path не чіпай. Коментарі англійською, потім українською."
 
@@ -260,6 +261,42 @@ def _baseline_fail() -> set:
     return {"test_file_that_is_shown_and_protected_does_not_crash"}
 
 
+def _public_names(path: Path) -> set | None:
+    import ast
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+    except SyntaxError:
+        return None
+    out = set()
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, ast.Assign):
+            out |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+    return out
+
+
+def _api_kept(engine: Path, draft: Path) -> tuple[bool, str]:
+    old, new = _public_names(engine), _public_names(draft)
+    if new is None:
+        return False, "чернетка не розбирається (синтаксис)"
+    if old is None:
+        return True, ""
+    missing = sorted(n for n in old - new if not n.startswith("__"))
+    if missing:
+        return False, f"зникли б імена {missing[:8]}"
+    if draft.stat().st_size < 0.6 * engine.stat().st_size:
+        return False, f"чернетка надто мала ({draft.stat().st_size} проти {engine.stat().st_size} байт)"
+    # smoke: the draft must import with the engine on the path / димова перевірка: імпорт
+    r = subprocess.run([sys.executable, "-c", f"import importlib.util,sys;sys.path.insert(0,r'{ENGINE}');"
+                        f"s=importlib.util.spec_from_file_location('x',r'{draft}');m=importlib.util.module_from_spec(s);"
+                        "s.loader.exec_module(m)"], capture_output=True, text=True, timeout=120,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0:
+        return False, "чернетка не імпортується: " + (r.stderr.strip().splitlines() or ["?"])[-1][:120]
+    return True, ""
+
+
 def integrate() -> list[str]:
     st = _j(STATE, {"seen": {}, "installed": {}})
     status = _j(OUT / "train-status.json", {})
@@ -285,6 +322,19 @@ def integrate() -> list[str]:
                 continue
         except OSError:
             pass
+        # EN: API GATE — a draft must keep every public name of the engine file and not shrink it drastically.
+        #     15.12 drafts that were small new modules replaced whole engine files (webform, launcher, kermanych,
+        #     daily_agents); the test suite stayed green but the web died. Never again.
+        # UA: ВОРОТА API — чернетка мусить зберегти всі публічні імена файлу рушія і не зменшити його різко.
+        #     15.12 малі чернетки замінили цілі файли рушія; тести лишились зеленими, а веб помер. Більше ніколи.
+        ok_api, why = _api_kept(Path(tgt), draft)
+        if not ok_api:
+            st["installed"][tid] = s.get("when")
+            inst = _j(INSTALLED, {})
+            inst[tid] = s.get("when")
+            _w(INSTALLED, inst)
+            log(f"🛑 **{tid}** НЕ вбудовано в {Path(tgt).name}: {why} — задача лишається Залізниці")
+            continue
         BACKUP.mkdir(parents=True, exist_ok=True)
         bak = BACKUP / f"{Path(tgt).name}.{time.strftime('%Y%m%d-%H%M%S')}.bak"
         shutil.copy2(tgt, bak)
