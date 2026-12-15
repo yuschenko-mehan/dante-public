@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -103,7 +104,29 @@ def status_data() -> dict:
         # EN: this node IS the Archant — no "pause support" button here (only ants have it).
         # UA: цей вузол І Є архант — кнопки «призупинити підтримку» тут немає (вона лише в мурах).
         "is_archant": (D / "is-archant.flag").exists(),
+        "hierarchy": _hierarchy(),
     }
+
+
+def _hierarchy() -> dict:
+    """EN: who is who: this node's role and which Archant it supports (C:\\DANTE\\archant.json on an ant).
+       UA: хто є хто: роль вузла і якого Арханта він підтримує (C:\\DANTE\\archant.json на мурасі)."""
+    role = "архант" if (D / "is-archant.flag").exists() else "мураха"
+    cfg = {}
+    try:
+        cfg = json.loads((D / "archant.json").read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    link = False
+    if cfg.get("url"):
+        try:
+            import urllib.request
+            urllib.request.urlopen(cfg["url"].rstrip("/") + "/api/status", timeout=4)
+            link = True
+        except Exception:
+            link = False
+    return {"role": role, "node": os.environ.get("COMPUTERNAME", "?"), "archant": cfg.get("name", ""),
+            "archant_url": cfg.get("url", ""), "link": link}
 
 
 DEFAULT_FOR_YOU = (
@@ -584,6 +607,7 @@ a{color:var(--accent)}
 <h1>Данте</h1><p class="sub">Дружній пульт · локально · пиши запит (Enter) або кинь файл</p>
 <div class="bar" id="bar">завантаження…</div>
 <div class="row" id="archrow" style="margin-top:10px"><button id="arch" class="arch" onclick="toggleArchant()">…</button><span class="sub" id="archinfo" style="align-self:center"></span></div>
+<div class="sub" id="hier" style="margin-top:6px"></div>
 <div class="chat" id="chat"></div>
 <div class="row"><textarea id="in" placeholder="Напиши Данте… (Enter — надіслати)"></textarea><button onclick="send()">Надіслати</button><button onclick="toRailway()" title="Віддати задачу на код Залізниці (хмарні ШІ + додаткові потяги)">🚂 Залізниці</button></div>
 <div id="drop">📎 Кинь сюди файл (зображення — опише зором; текст — покаже вміст) або клікни</div>
@@ -629,6 +653,7 @@ function renderArch(){const b=document.getElementById('arch'),i=document.getElem
 async function toggleArchant(){try{const r=await fetch('/api/archant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paused:!archPaused})});archPaused=(await r.json()).paused;renderArch();}catch(e){}}
 async function refresh(){try{const j=await(await fetch('/api/status')).json();
  archPaused=!!j.archant_paused;renderArch();document.getElementById('archrow').style.display=j.is_archant?'none':'';
+ if(j.hierarchy){const h=j.hierarchy;document.getElementById('hier').innerHTML='🏛 Ієрархія: цей вузол <b>'+esc(h.node)+'</b> — <b>'+h.role+'</b>'+(h.role=='архант'?' (центр; мурахи підключаються до нього)':(h.archant_url?' · підтримую арханта <b>'+esc(h.archant||h.archant_url)+'</b> · зв\'язок: '+(h.link?'✅ є':'❌ немає (потрібен Tailscale)'):' · <b>архант не підключений</b> — працюю автономно (мурашник через Tailscale ще не налаштовано)'));}
  document.getElementById('bar').innerHTML='<span class="pill '+(j.engine=='живий'?'ok':'warn')+'"><span class="dot'+(j.engine=='живий'?'':' off')+'"></span>рушій: '+j.engine+'</span><span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span><span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+'/'+j.tickets_closed+'</span><span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубл.':'—')+'</span>';
  if(j.activity){document.getElementById('activity').innerHTML=Object.entries(j.activity).map(([k,v])=>'<span><b>'+k+':</b> '+v+'</span>').join('');}}catch(e){}
  try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam','testers','railway','selfheal'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
@@ -677,6 +702,8 @@ class H(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def do_GET(self):
+        if self.path.startswith("/api/pisar/"):
+            return self._pisar_get()
         if self.path in ("/", "/index.html"):
             self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
         elif self.path == "/api/status":
@@ -696,6 +723,28 @@ class H(BaseHTTPRequestHandler):
         else:
             self._send(404, b"not found", "text/plain")
 
+    def _pisar_get(self):
+        # EN: endpoints for the «Писар» extension in the author's own Chrome. / UA: для розширення «Писар».
+        from urllib.parse import urlparse, parse_qs
+        from dante import pisar_bridge as pb
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/pisar/next":
+            sites = [x for x in q.get("sites", q.get("site", "")).split(",") if x]
+            pb.seen(sites)
+            report_activity("writer", "розширення «Писар» на зв'язку: " + ", ".join(sites))
+            for site in sites:
+                t = pb.next_task(site)
+                if t:
+                    report_activity("writer", f"Писар пише в {site}")
+                    return self._json(t)
+            return self._json({})
+        if u.path == "/api/pisar/cleanup":
+            return self._json({"items": pb.due_for_cleanup(float(q.get("keep_days", "3")))})
+        if u.path == "/api/pisar/stats":
+            return self._json(pb.stats())
+        return self._json({"error": "unknown"})
+
     def do_POST(self):
         try:
             n = int(self.headers.get("Content-Length", 0))
@@ -711,6 +760,22 @@ class H(BaseHTTPRequestHandler):
                 self._json({"answer": to_railway(str(data.get("text", "")).strip())})
             except Exception as e:
                 self._json({"answer": f"Залізниця недоступна: {e}"})
+        elif self.path == "/api/pisar/result":
+            from dante import pisar_bridge as pb
+            self._json({"ok": pb.put_result(str(data.get("id", "")), str(data.get("text", "")),
+                                            str(data.get("url", "")), str(data.get("error", "")))})
+        elif self.path == "/api/pisar/archived":
+            from dante import pisar_bridge as pb
+            pb.mark_archived(str(data.get("url", "")), bool(data.get("ok", True)), str(data.get("note", "")))
+            report_activity("writer", "Прибиральник архівував чат Данте")
+            self._json({"ok": True})
+        elif self.path == "/api/pisar/ask":
+            from dante import pisar_bridge as pb
+            try:
+                self._json({"answer": pb.ask(str(data.get("site", "chatgpt")), str(data.get("prompt", "")),
+                                             float(data.get("timeout", 240)))})
+            except Exception as e:
+                self._json({"answer": "", "error": str(e)[:200]})
         elif self.path == "/api/publicist/ask":
             try:
                 self._json({"answer": publicist_ask(str(data.get("msg", "")).strip())})

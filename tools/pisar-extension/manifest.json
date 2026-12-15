@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "DANTE Писар",
+  "version": "0.1.0",
+  "description": "Pisar for DANTE: asks web AI chats in YOUR Chrome (your logins), marks chats «⟦від ДАНТЕ⟧», archives them later. Local only (127.0.0.1). No passwords.",
+  "permissions": ["tabs", "alarms", "storage", "scripting"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://chatgpt.com/*",
+    "https://gemini.google.com/*",
+    "https://chat.qwen.ai/*",
+    "https://chat.deepseek.com/*",
+    "https://chat.mistral.ai/*"
+  ],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{
+    "matches": ["https://chatgpt.com/*", "https://gemini.google.com/*", "https://chat.qwen.ai/*",
+                "https://chat.deepseek.com/*", "https://chat.mistral.ai/*"],
+    "js": ["content.js"],
+    "run_at": "document_idle"
+  }],
+  "action": {"default_title": "DANTE Писар"}
+}
