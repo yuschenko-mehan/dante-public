@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HOST = "127.0.0.1"
-PORTS = [48100, 48101, 48102, 48103, 48104]  # EN: 47951+48080 held by stuck zombie pythonw; fresh range / UA: 47951 і 48080 тримають залиплі процеси — беремо чистий діапазон
+PORTS = [48100, 48101, 48102, 48103, 48104, 48105, 48106, 48107, 48108, 48109]  # EN: 47951+48080 held by stuck zombie pythonw; fresh range / UA: 47951 і 48080 тримають залиплі процеси — беремо чистий діапазон
 D = Path(r"C:\DANTE")
 INBOX, OUTBOX, FIXES = D / "inbox", D / "outbox", D / "master" / "fixes"
 UPLOAD_DIR = INBOX / "files"
@@ -442,18 +442,34 @@ def publicist_ask(q: str) -> str:
             ev = evm.collect(D, max_chars=60000)
     except Exception:
         ev = ""
-    if not ev:
-        ev = "\n\n".join(f"## {n}\n" + _read(OUTBOX / n, 6000) for n in ("train-report.md", "testers-report.md", "publicist-report.md"))
+    # EN: always include the real reports + an index of readable evidence files (the model asked for invented paths).
+    # UA: завжди додаємо справжні звіти + перелік файлів-доказів (модель просила вигадані шляхи).
+    names = ("self-heal-report.md", "train-report.md", "testers-report.md", "fleet-report.md", "publicist-report.md")
+    ev = (ev or "") + "\n\n" + "\n\n".join(f"## outbox/{n}\n" + _read(OUTBOX / n, 5000) for n in names)
+    ev = ("ФАЙЛИ-ДОКАЗИ, які можна просити рядком [READ: шлях] (шляхи відносно C:\\DANTE): "
+          + ", ".join(f"outbox/{n}" for n in names) + ", outbox/train-status.json, outbox/evidence-pack.md, "
+          "train/backlog.json, projects/<проєкт>/*.py\n\n" + ev)
     ev = ("ПРАВИЛО АВТОРА: коли питають про просування — щонайменше 10 пропозицій по всьому світу, для кожної: куди саме, "
           "ЩО САМЕ подати, ЧОМУ САМЕ ТАМ (аналіз), ризики, наступний крок; посилайся на файли-докази.\n\n") + ev
     report_activity("publicist", "розмовляє з автором")
-    return pc.ask(q, _best_complete(), D, PUB_HIST, evidence_text=ev)
+    base = _best_complete()
+
+    def complete(system: str, user: str) -> str:
+        # EN: evidence pack goes in front of the conversation. / UA: збірник доказів — перед розмовою.
+        return base(system, ev[:60000] + "\n\n=== Розмова ===\n" + user)
+    try:
+        return pc.ask(q, complete, D, PUB_HIST, evidence_text=ev)
+    except TypeError:
+        return pc.ask(q, complete, D, PUB_HIST)     # EN: Railway-built API (no evidence_text) / UA: API від Залізниці
 
 
 def publicist_history() -> list:
     try:
         pc = _load_draft("publicist_chat", "publicist_chat")
-        return pc.load(PUB_HIST)[-60:] if pc else []
+        if not pc:
+            return []
+        loader = getattr(pc, "load", None) or getattr(pc, "load_history")
+        return loader(PUB_HIST)[-60:]
     except Exception:
         return []
 
@@ -468,6 +484,11 @@ def projects_data() -> dict:
     if pr is not None:
         try:
             items = pr.scan(D / "projects", D / "relay", D / "train" / "backlog.json")
+            # EN: self-heal fix_* drafts are not projects — show them as one counter. / UA: fix_* — лише лічильник.
+            fixes = [i for i in items if str(i.get("id", "")).startswith("fix_")]
+            items = [i for i in items if i not in fixes]
+            if fixes:
+                items.append({"id": f"самолікування: {len(fixes)} чернеток-виправлень", "status": "див. картку 🩺", "files": []})
             return {"items": items, "holders": pr.holders(D / "train" / "roles-registry.json"),
                     "conflicts": pr.conflicts(items), "source": "реєстр (Залізниця)"}
         except Exception as e:
@@ -716,13 +737,37 @@ class H(BaseHTTPRequestHandler):
             self._send(404, b"not found", "text/plain")
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    """EN: Windows lets several processes LISTEN on one port with SO_REUSEADDR — zombie webs on 48100 kept old code
+       answering at random (seen 15.12: 3 listeners). Exclusive bind: a busy port is skipped, never shared.
+       UA: Windows дає кільком процесам слухати один порт із SO_REUSEADDR — залиплі веби на 48100 відповідали
+       старим кодом навмання (15.12: 3 слухачі). Виключна прив'язка: зайнятий порт пропускаємо, не ділимо."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        import socket
+        ex = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if ex is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, ex, 1)
+        super().server_bind()
+
+
+def _port_busy(port: int) -> bool:
+    import socket
+    with socket.socket() as so:
+        so.settimeout(1)
+        return so.connect_ex((HOST, port)) == 0
+
+
 def main() -> int:
     import sys
     srv = None
     chosen = None
     for port in PORTS:
+        if _port_busy(port):
+            continue          # EN: someone (maybe a zombie) already answers there / UA: там уже хтось відповідає
         try:
-            srv = ThreadingHTTPServer((HOST, port), H)
+            srv = ExclusiveServer((HOST, port), H)
             chosen = port
             break
         except OSError:

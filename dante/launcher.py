@@ -195,13 +195,28 @@ def _kill_web_others(keep_pid) -> None:
 
 # ─────────────────────────── zombie reaping / прибирання зомбі ───────────────────────────
 
+def _healthy(port: int) -> bool:
+    try:
+        import urllib.request
+        return urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=4).status == 200
+    except Exception:
+        return False
+
+
 def reap_zombies(reg: dict) -> list[str]:
     """EN: kill processes squatting DANTE web ports that are NOT the tracked web pid; report stuck ones.
        UA: вбити процеси на портах веба, що НЕ є нашим веб-pid; залиплих — у звіт."""
     web_pid = reg.get("web", {}).get("pid")
     stuck: list[str] = []
     for port in WEB_PORTS:
-        for pid in _listeners(port):
+        pids = _listeners(port)
+        if pids and _healthy(port):
+            # EN: a port that answers /api/status is a LIVE web (maybe started by a restart script, not by us) —
+            #     never kill it. Before: such a web was "reaped" every 15 min and ticketed as a zombie.
+            # UA: порт, що відповідає /api/status, — ЖИВИЙ веб (можливо, запущений скриптом) — не чіпати.
+            #     Раніше такий веб «прибирали» кожні 15 хв і слали квиток «зомбі».
+            continue
+        for pid in pids:
             if pid == web_pid:
                 continue  # EN: our live web / UA: наш живий веб
             if not _kill(pid):
@@ -238,11 +253,16 @@ def tick() -> dict:
     _save(reg)
 
     # EN: hand stuck zombies to Майстер as a ticket + surface to the author. / UA: залиплих — Майстру квитком.
-    if stuck:
+    # EN: ticket a stuck zombie ONCE (not every 15 min). / UA: квиток на залиплого — ОДИН раз, не щочверть години.
+    reported = set(reg.get("zombies_reported", []))
+    fresh = [z for z in stuck if z not in reported]
+    reg["zombies_reported"] = sorted(reported | set(stuck))[-50:]
+    _save(reg)
+    if fresh:
         try:
             from dante import master
             master.submit_fix("launcher:zombie", "launcher",
-                              "Залиплі процеси тримають порти веба й не вбиваються:\n- " + "\n- ".join(stuck) +
+                              "Залиплі процеси тримають порти веба й не вбиваються:\n- " + "\n- ".join(fresh) +
                               "\n\nПричина зазвичай: pythonw із порожнім commandline у непереривному стані. "
                               "Виправлення: 1) launcher тепер вбиває свій PID перед новим стартом; "
                               "2) якщо лишилось — перезавантажити ПК, щоб звільнити порт.")

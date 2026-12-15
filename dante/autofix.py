@@ -60,6 +60,34 @@ def _slug(text: str) -> str:
     return "fix_" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
 
 
+# EN: one task per SYMPTOM CLASS (not per ticket): night 14->15.12 made 40 near-identical tasks for 3 symptoms.
+# UA: одна задача на КЛАС симптому (не на квиток): уночі 14->15.12 вийшло 40 майже однакових задач на 3 симптоми.
+CLASS_TARGET = {"launcher": "launcher.py", "tester_web": "webform.py", "web": "webform.py",
+                "публіцист": "daily_agents.py", "publicist": "daily_agents.py", "навчання": "bench.py",
+                "bench": "bench.py", "evidence": "webform.py", "vision": "vision.py", "kermanych": "kermanych.py",
+                "керманич": "kermanych.py", "train": "train.py", "relay": "relay.py", "testers": "testers.py", "api": "webform.py"}
+SENIOR = OUT / "needs-senior.md"
+
+
+def symptom_class(key: str) -> str:
+    k = key.lower()
+    k = re.sub(r"\d{8}-\d{4,6}-?", "", k)
+    k = re.sub(r"zz-train-[\d-]*(\.txt)?", "", k)
+    k = re.sub(r"\(голосів[^)]*\)", "", k)
+    k = re.sub(r"\b(md|txt)\b", "", k)
+    k = re.sub(r"[_\s.():-]+", " ", k).strip()
+    return k[:60] or "unknown"
+
+
+def _class_target(cls: str, text: str) -> Path | None:
+    for word, fn in CLASS_TARGET.items():
+        if word in cls:
+            f = PKG / fn
+            if f.exists() and f.name not in NEVER:
+                return f
+    return _engine_file(text)
+
+
 def _engine_file(text: str) -> Path | None:
     # EN: find an engine module named in the failure text. / UA: знайти модуль рушія, згаданий у збої.
     for m in re.findall(r"([a-z_][a-z0-9_]*)\.py", text):
@@ -76,7 +104,9 @@ def failures() -> list[dict]:
     out.append({"src": "Монітор", "key": "role:vision", "text": "Зір має працювати на робочому ПК.", "role": "vision"})
     fixes = D / "master" / "fixes"
     for t in sorted(fixes.glob("*.md"))[-20:] if fixes.exists() else []:
-        out.append({"src": "Майстер", "key": t.name, "text": t.read_text(encoding="utf-8", errors="ignore")[:2500]})
+        txt = t.read_text(encoding="utf-8", errors="ignore")[:2500]
+        m = re.search(r"\*\*Джерело:\*\*\s*([^\n(]+)", txt)
+        out.append({"src": "Майстер", "key": t.name, "text": txt, "source": (m.group(1).strip() if m else t.name)})
     tr = OUT / "testers-report.md"
     if tr.exists():
         txt = tr.read_text(encoding="utf-8", errors="ignore")
@@ -121,10 +151,15 @@ def enqueue() -> list[str]:
     tasks = _j(BACKLOG, [])
     have = {t["id"] for t in tasks}
     added = []
+    classes = st.setdefault("classes", {})
     for f in failures():
         if len(added) >= MAX_NEW_PER_CYCLE:
             break
         if f["key"] in st["seen"]:
+            continue
+        cls = symptom_class(f.get("source") or f["key"]) if not f.get("role") else f["key"]
+        if cls in classes and classes[cls] in have:
+            st["seen"][f["key"]] = classes[cls]          # EN: same symptom already on the Railway / UA: вже в роботі
             continue
         if f.get("role"):
             t = json.loads(json.dumps(ROLE_TASKS[f["role"]]))
@@ -132,8 +167,8 @@ def enqueue() -> list[str]:
                 st["seen"][f["key"]] = t["id"]
                 continue
         else:
-            tgt = _engine_file(f["text"])
-            tid = _slug(f["key"])
+            tgt = _class_target(cls, f["text"])
+            tid = _slug(cls)
             if tid in have:
                 st["seen"][f["key"]] = tid
                 continue
@@ -146,21 +181,39 @@ def enqueue() -> list[str]:
                          f"Напиши тест test_{tgt.stem}_fix.py, що відтворює цей збій і доводить, що виправлений {tgt.name} його усуває. "
                          f"Імпортуй як `import {tgt.stem}` (модулі рушія доступні як `dante.*`). " + TESTS)}]}
             else:
-                t = {"id": tid, "goal": f"[{f['src']}] {f['key'][:90]}",
-                     "steps": [{"id": "code", "out": f"{tid}.py", "user": (
-                         f"Збій, який знайшов {f['src']}:\n{f['text'][:2000]}\n\nНапиши невеликий модуль {tid}.py з функцією fix(root) "
-                         f"(root — шлях C:\\DANTE), яка безпечно усуває причину (лише файли всередині root, без видалень — переміщення в "
-                         f"root/_archive), і check(root)->bool, що підтверджує усунення.")},
-                               {"id": "tests", "out": f"test_{tid}.py", "needs": ["code"], "user": (
-                         f"Напиши test_{tid}.py для {tid}.py на tmp_path як root. Імпортуй як `import {tid}`. " + TESTS)}]}
+                # EN: no engine file to fix -> escalate to the senior (Claude) ONCE instead of a module nobody runs.
+                # UA: нема файлу рушія -> ескалація старшому (Claude) ОДИН раз, а не модуль, який ніхто не запускає.
+                st["seen"][f["key"]] = "senior"
+                if cls not in st.setdefault("senior", []):
+                    st["senior"].append(cls)
+                    with SENIOR.open("a", encoding="utf-8") as fh:
+                        fh.write(f"- {time.strftime('%Y-%m-%d %H:%M')} [{f['src']}] {cls}: {f['text'][:300]!r}\n")
+                    log(f"⬆️ {f['src']}: «{cls}» — файлу рушія не знайшов, передав старшому (outbox\\needs-senior.md)")
+                continue
         tasks.insert(0, t)
         have.add(t["id"])
+        if not f.get("role"):
+            classes[cls] = t["id"]
         st["seen"][f["key"]] = t["id"]
         added.append(t["id"])
         log(f"🔎 {f['src']}: «{f['key'][:80]}» -> задача Залізниці **{t['id']}**")
     _w(BACKLOG, tasks)
     _w(STATE, st)
     return added
+
+
+def archive_noise() -> int:
+    """EN: move old per-ticket fix_* tasks without an engine target out of the backlog (kept in backlog-archive.json).
+       UA: прибрати з черги старі fix_* задачі без файлу рушія (копія в backlog-archive.json)."""
+    tasks = _j(BACKLOG, [])
+    keep = [t for t in tasks if not (t["id"].startswith("fix_") and not t.get("target"))]
+    gone = [t for t in tasks if t not in keep]
+    if gone:
+        arch = _j(BACKLOG.with_name("backlog-archive.json"), [])
+        _w(BACKLOG.with_name("backlog-archive.json"), arch + gone)
+        _w(BACKLOG, keep)
+        log(f"🧹 прибрав з черги {len(gone)} дублікатних задач без файлу рушія (копія в train\\backlog-archive.json)")
+    return len(gone)
 
 
 def _suite() -> tuple[bool, str]:
@@ -215,7 +268,9 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     mode = argv[0] if argv else "enqueue"
     try:
-        if mode == "enqueue":
+        if mode == "archive":
+            print("archived", archive_noise())
+        elif mode == "enqueue":
             a = enqueue()
             print(f"autofix enqueue: {len(a)} нових задач {a}")
         else:
