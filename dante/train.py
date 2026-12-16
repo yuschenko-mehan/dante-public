@@ -17,6 +17,7 @@ UA: задача = кроки по черзі. Потяг = команда з k 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -281,17 +282,78 @@ def load_tasks():
 
 
 LOCK = OUT / "train.lock"
+# EN: forced mode: DANTE_TRAIN_SHARD="i/n" runs only every n-th task (offset i) with its own lock, so n trains
+#     run in parallel on different tasks and different parts of the fleet. Empty -> one train for all tasks.
+# UA: форсований режим: DANTE_TRAIN_SHARD="i/n" — лише кожна n-та задача (зсув i) зі своїм замком, тож n потягів
+#     ідуть паралельно на різних задачах і різних частинах парку. Порожньо — один потяг на всі задачі.
+_SH = os.environ.get("DANTE_TRAIN_SHARD", "").strip()
+try:
+    SHARD_I, SHARD_N = (int(x) for x in _SH.split("/")) if _SH else (0, 1)
+    if not (SHARD_N >= 1 and 0 <= SHARD_I < SHARD_N):
+        SHARD_I, SHARD_N = 0, 1
+except Exception:
+    SHARD_I, SHARD_N = 0, 1
+if SHARD_N > 1:
+    LOCK = LOCK.with_name(f"{LOCK.stem}-shard{SHARD_I}of{SHARD_N}{LOCK.suffix}")
+
+
+
+def _pid_alive(pid: int) -> bool:
+    """EN: True if a process with this pid runs (Windows: OpenProcess, never kills). UA: чи живий процес."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259          # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _lock_alive(p, max_age: float) -> bool:
+    """EN: lock is valid if fresh AND its pid is alive (old locks without pid: age only, 40 min).
+    UA: замок дійсний, якщо свіжий І його процес живий (старі без pid — лише за віком, 40 хв)."""
+    try:
+        if not p.exists():
+            return False
+        age = time.time() - p.stat().st_mtime
+        parts = p.read_text(encoding="utf-8").split()
+        if len(parts) >= 3 and parts[2].isdigit():
+            return age < max_age and _pid_alive(int(parts[2]))
+        return age < 2400
+    except Exception:
+        return False
 
 
 def main() -> int:
     # EN: one train at a time (the schedule may fire while a long run is still going).
     # UA: лише один потяг одночасно (розклад може спрацювати, поки довгий рейс ще йде).
     try:
-        if LOCK.exists() and time.time() - LOCK.stat().st_mtime < 2400:
+        # EN: a lock counts only while its owner process is alive (a pult restart left stale locks -> trains
+        #     skipped for hours on 16.12). UA: замок дійсний, лише поки живий його процес (після перезапуску
+        #     пульта 16.12 старі замки годинами блокували потяги).
+        if _lock_alive(LOCK, 7800):
             print("train already running — skip")
             return 0
+        # EN: while forced shards run, the plain scheduled train waits (no two trains on one task).
+        # UA: поки йдуть форсовані потяги-шарди, звичайний потяг за розкладом чекає (не два потяги на задачу).
+        if SHARD_N == 1 and any(_lock_alive(p, 7800) for p in OUT.glob(f"{LOCK.stem}-shard*")):
+            print("forced shards running — skip")
+            return 0
+        if SHARD_N > 1 and _lock_alive(OUT / "train.lock", 7800):
+            print("scheduled train running — skip")
+            return 0
         OUT.mkdir(parents=True, exist_ok=True)
-        LOCK.write_text(time.strftime("%Y-%m-%d %H:%M:%S"), encoding="utf-8")
+        LOCK.write_text(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {os.getpid()}", encoding="utf-8")
     except Exception:
         pass
     try:
@@ -311,10 +373,12 @@ def _run() -> int:
     cloud = [n for n in free if not _is_local(_provider(s, n))]
     local = [n for n in free if n not in cloud]
     for ti, task in enumerate(load_tasks()):
+        if ti % SHARD_N != SHARD_I:
+            continue
         TRACE.clear()
         # EN: each task starts its trains on a different part of the cloud fleet (fair load).
         # UA: кожна задача стартує з іншої частини хмарного парку (рівномірне навантаження).
-        sh = (ti * CREW) % max(1, len(cloud))
+        sh = ((ti + SHARD_I * 3) * CREW) % max(1, len(cloud))
         free = cloud[sh:] + cloud[:sh] + local
         _act(f"{task['id']}: рушає потяг")
         cp = relay.run_relay(task["id"], [st["id"] for st in task["steps"]],
