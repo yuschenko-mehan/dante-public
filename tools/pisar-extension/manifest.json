@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DANTE Писар",
-  "version": "0.1.0",
+  "version": "0.1.5",
   "description": "Pisar for DANTE: asks web AI chats in YOUR Chrome (your logins), marks chats «⟦від ДАНТЕ⟧», archives them later. Local only (127.0.0.1). No passwords.",
   "permissions": ["tabs", "alarms", "storage", "scripting"],
   "host_permissions": [

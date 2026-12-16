@@ -38,6 +38,45 @@ async function sendToTab(tabId, msg, tries = 20) {
   return { ok: false, error: "content script не відповів" };
 }
 
+async function finish(tabId, res) {
+  const jobs = (await chrome.storage.local.get("jobs")).jobs || {};
+  const j = jobs[tabId];
+  if (!j) return;
+  delete jobs[tabId];
+  await chrome.storage.local.set({ jobs });
+  if (!res.ok && /не вдалося надіслати/.test(res.error || "") && !j.inWindow && j.task) {
+    try { await chrome.tabs.remove(tabId); } catch (e) {}
+    return startJob(j.task, j.base, true);
+  }
+  try {
+    await fetch(`${j.base}/api/pisar/result`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: j.id, text: res.text || "", url: res.url || "", error: res.ok ? "" : (res.error || "?") }),
+    });
+  } catch (e) {}
+  try { await chrome.tabs.remove(tabId); } catch (e) {}
+}
+
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg && msg.type === "done" && sender.tab) finish(sender.tab.id, msg.res);
+});
+
+// EN: background tab first; if the site refuses to send from a hidden tab -> retry in a small unfocused window.
+// UA: спершу фонова вкладка; якщо сайт не надсилає з прихованої — повтор у малому нефокусному вікні.
+async function startJob(task, base, inWindow) {
+  let tabId;
+  if (inWindow) {
+    const w = await chrome.windows.create({ url: SITES[task.site], focused: false, width: 520, height: 720, left: 0, top: 0 });
+    tabId = w.tabs[0].id;
+  } else tabId = (await chrome.tabs.create({ url: SITES[task.site], active: false })).id;
+  const jobs = (await chrome.storage.local.get("jobs")).jobs || {};
+  jobs[tabId] = { id: task.id, base, t: Date.now(), task, inWindow };
+  await chrome.storage.local.set({ jobs });
+  await waitTabComplete(tabId);
+  const r0 = await sendToTab(tabId, { type: "ask", prompt: task.prompt, timeoutMs: 240000 });
+  if (!r0 || !r0.started) await finish(tabId, r0 || { ok: false, error: "content script не відповів" });
+}
+
 async function tick() {
   if (busy) return;
   busy = true;
@@ -48,16 +87,15 @@ async function tick() {
     const r = await fetch(`${base}/api/pisar/next?sites=${Object.keys(SITES).join(",")}`, { cache: "no-store" });
     const task = await r.json();
     if (task && task.id) {
-      const tab = await chrome.tabs.create({ url: SITES[task.site], active: false });
-      await waitTabComplete(tab.id);
-      const res = await sendToTab(tab.id, { type: "ask", prompt: task.prompt, timeoutMs: 240000 });
-      await fetch(`${base}/api/pisar/result`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: task.id, text: res.text || "", url: res.url || "", error: res.ok ? "" : (res.error || "?") }),
-      });
-      try { await chrome.tabs.remove(tab.id); } catch (e) {}
+      // EN: 0.1.3 — no long sendMessage (the service worker was killed while waiting); the page reports back itself.
+      // UA: 0.1.3 — без довгого очікування (воркер вбивався під час чекання); сторінка сама повідомляє результат.
+      await startJob(task, base, false);
       return;
     }
+    // EN: jobs whose page vanished for >6 min -> report error / UA: зависла сторінка -> помилка
+    const jobs0 = (await chrome.storage.local.get("jobs")).jobs || {};
+    for (const [tid, j] of Object.entries(jobs0))
+      if (Date.now() - j.t > 360000) await finish(Number(tid), { ok: false, error: "сторінка не повідомила результат за 6 хв" });
     // EN: Cleaner — archive old DANTE chats (archive only, never delete) / UA: Прибиральник — лише архів
     const c = await (await fetch(`${base}/api/pisar/cleanup?keep_days=${KEEP_DAYS}`, { cache: "no-store" })).json();
     const item = (c.items || [])[0];
