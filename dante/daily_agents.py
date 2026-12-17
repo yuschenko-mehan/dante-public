@@ -20,7 +20,7 @@ D = Path(r"C:\DANTE")
 OUT = D / "outbox"
 
 
-def _model_say(system: str, user: str, max_tokens: int = 600) -> str:
+def _model_say(system: str, user: str, max_tokens: int = 600, avoid: str = "", who: list | None = None) -> str:
     # EN: first free provider that answers (local first). / UA: перший безкоштовний, що відповість.
     try:
         from dante.config import load_settings
@@ -30,12 +30,14 @@ def _model_say(system: str, user: str, max_tokens: int = 600) -> str:
         provs = sorted(s.active_providers(), key=lambda p: (0 if p.base_url.startswith("http://127.0.0.1") else 1)
                        if local_first else (0 if "gemini" in p.name else 1))
         for p in provs:
-            if getattr(p, "paid", False):
+            if getattr(p, "paid", False) or (avoid and p.name == avoid):
                 continue
             try:
                 r = OpenAICompatibleLLM(p, s).complete(system, user, max_tokens=max_tokens, timeout_s=240, retries=1)
                 t = getattr(r, "content", "").strip()
                 if t:
+                    if who is not None:
+                        who.append(p.name)
                     return t
             except Exception:
                 continue
@@ -127,11 +129,135 @@ def commandant() -> None:
     print("commandant report written")
 
 
+
+# ---------------------------------------------------------------------------------------------------------------
+# EN: Publicist articles (author's rule 2026-12-17): for EVERY proposal of the report a READY article about DANTE,
+#     written to that venue's requirements; the Critic (a different model) checks every claim against the facts;
+#     unsupported claims are fixed once, then marked. Nothing is submitted anywhere — the author decides.
+# UA: Статті Публіциста (правило автора 17.12.2026): на КОЖНУ пропозицію звіту — ГОТОВА стаття про ДАНТЕ
+#     за вимогами цього місця; Критик (інша модель) перевіряє кожне твердження за фактами; непідтверджене
+#     виправляється один раз, потім позначається. Нічого нікуди не подається — вирішує автор.
+# ---------------------------------------------------------------------------------------------------------------
+ART = OUT / "publicist-articles"
+
+
+def _facts_long() -> str:
+    """EN: fact base = README (what DANTE really is) + measured numbers. UA: база фактів = README + виміри."""
+    parts = []
+    for p in (D / "dante" / "README.md", D / "dante" / "AI-CONTROL.md"):
+        try:
+            parts.append(p.read_text(encoding="utf-8")[:9000])
+        except Exception:
+            pass
+    parts.append("Публічний репозиторій: github.com/yuschenko-mehan/dante-public. Ліцензія й автор — як у README. "
+                 "Статей, публікацій, грантів, користувачів-клієнтів і нагород у проєкту ПОКИ НЕМАЄ.")
+    return "\n\n".join(parts)
+
+
+def split_report(md: str) -> list[dict]:
+    """EN: numbered proposals 1..N of the report (rating block excluded). UA: нумеровані пропозиції звіту."""
+    body = re.split(r"\n#+\s*(?:РЕЙТИНГ|Рейтинг|Топ-5|ТОП-5)", md)[0]
+    items, cur = [], None
+    for line in body.splitlines():
+        m = re.match(r"^\s*(?:#+\s*)?(?:\*\*)?(\d{1,2})\.\s+(.+?)(?:\*\*)?\s*$", line)
+        if m and (not cur or int(m.group(1)) == cur["n"] + 1):
+            cur = {"n": int(m.group(1)), "title": m.group(2).strip(), "text": ""}
+            items.append(cur)
+        elif cur:
+            cur["text"] += line + "\n"
+    return items
+
+
+def _slug(t: str) -> str:
+    s = re.sub(r"[^0-9A-Za-zА-Яа-яІіЇїЄєҐґ]+", "-", t).strip("-")
+    return s[:50] or "venue"
+
+
+def critic_check(article: str, facts: str, avoid: str = "") -> dict:
+    """EN: verdict JSON from a different model. UA: вердикт іншої моделі."""
+    raw = _model_say(
+        "Ти — суворий Критик достовірності. Перевіряєш кожне фактичне твердження статті про ДАНТЕ лише за наданими "
+        "фактами. Відповідай ЛИШЕ JSON.",
+        f"ФАКТИ:\n{facts[:14000]}\n\nСТАТТЯ:\n{article[:14000]}\n\nПоверни JSON: {{\"verdict\": \"ok\" або \"fix\", "
+        "\"unsupported\": [твердження, яких немає у фактах або які їм суперечать — вигадані цифри, користувачі, "
+        "нагороди, публікації, партнери, функції], \"notes\": \"коротко\"}}. Оцінки й плани, подані як плани, — не помилка.",
+        max_tokens=1500, avoid=avoid)
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    try:
+        import json
+        d = json.loads(m.group(0)) if m else {}
+    except Exception:
+        d = {}
+    if not isinstance(d, dict) or d.get("verdict") not in ("ok", "fix"):
+        return {"verdict": "unknown", "unsupported": [], "notes": "Критик не відповів у форматі — перевірити вручну"}
+    d.setdefault("unsupported", [])
+    return d
+
+
+def write_article(item: dict, facts: str) -> dict:
+    sys_w = ("Ти — публіцист проєкту ДАНТЕ. Пишеш ГОТОВІ до подачі тексти за вимогами конкретного місця. "
+             "Ніколи не вигадуєш фактів: лише те, що є у ФАКТАХ; чого не знаєш — пиши [ПЕРЕВІРИТИ: що саме].")
+    ask = (f"ФАКТИ ПРО ДАНТЕ:\n{facts[:14000]}\n\nМІСЦЕ І ВИМОГИ (з аналізу публіциста):\n№{item['n']}. {item['title']}\n"
+           f"{item['text'][:4000]}\n\nНапиши ГОТОВУ статтю/заявку/пост про ДАНТЕ саме для цього місця: дотримуйся мови, "
+           "формату, структури й обсягу з вимог (якщо обсяг не вказаний — 600–1200 слів; для постів у спільнотах — "
+           "їхній звичний формат). Почни з рядка «# Заголовок». Наприкінці — блок «Перед подачею перевірити:» зі "
+           "списком того, що автор має звірити на сайті місця (дедлайн, шаблон, безкоштовність).")
+    who: list = []
+    text = _model_say(sys_w, ask, max_tokens=6000, who=who)
+    writer = who[0] if who else ""
+    if not text:
+        return {"n": item["n"], "title": item["title"], "status": "❌ не написано", "text": ""}
+    v = critic_check(text, facts, avoid=writer)
+    fixed = False
+    if v["verdict"] == "fix" and v["unsupported"]:
+        bad = "\n".join(f"- {x}" for x in v["unsupported"][:20])
+        t2 = _model_say(sys_w, ask + f"\n\nПОПЕРЕДНЯ ВЕРСІЯ мала непідтверджені твердження — прибери або заміни їх на "
+                        f"[ПЕРЕВІРИТИ]:\n{bad}\n\nПОПЕРЕДНЯ ВЕРСІЯ:\n{text[:9000]}", max_tokens=6000)
+        if t2:
+            text, fixed = t2, True
+            v = critic_check(text, facts, avoid=writer)
+    status = {"ok": "✅ Критик: достовірно", "fix": "⚠️ Критик: є непідтверджене", "unknown": "⚠️ Критик не дав вердикту"}[v["verdict"]]
+    return {"n": item["n"], "title": item["title"], "status": status, "fixed": fixed, "writer": writer,
+            "critic": v, "text": text}
+
+
+def articles(limit: int = 0) -> int:
+    rep = OUT / "publicist-report.md"
+    if not rep.exists():
+        publicist()
+    items = split_report(rep.read_text(encoding="utf-8"))
+    if limit:
+        items = items[:limit]
+    facts = _facts_long()
+    ART.mkdir(parents=True, exist_ok=True)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as ex:          # EN/UA: 4 at once on free models / 4 паралельно
+        res = list(ex.map(lambda it: write_article(it, facts), items))
+    idx = [f"# Статті Публіциста — {time.strftime('%Y-%m-%d %H:%M')}\n",
+           "Готові тексти про ДАНТЕ за вимогами кожного місця. Нічого не подано — подає лише автор після перевірки.\n",
+           "| № | Куди | Критик | Файл |", "|---|---|---|---|"]
+    ok = 0
+    for r in res:
+        fn = f"{r['n']:02d}-{_slug(r['title'])}.md"
+        c = r.get("critic", {})
+        un = "\n".join(f"- {x}" for x in c.get("unsupported", [])) or "- немає"
+        head = (f"<!-- {r['title']} | {r['status']} | автор-модель: {r.get('writer','')} | виправлено: {r.get('fixed')} -->\n"
+                f"> **Куди:** {r['title']}  \n> **Критик:** {r['status']}  \n> **Непідтверджене:**\n{un}\n\n---\n\n")
+        (ART / fn).write_text(head + r.get("text", ""), encoding="utf-8")
+        idx.append(f"| {r['n']} | {r['title'][:60]} | {r['status']} | {fn} |")
+        ok += r["status"].startswith("✅")
+    idx.append(f"\nДостовірно за Критиком: {ok} з {len(res)}.")
+    (ART / "INDEX.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
+    print(f"articles: {len(res)}, critic ok: {ok}")
+    return len(res)
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     which = argv[0] if argv else "all"
     if which in ("publicist", "all"):
         publicist()
+    if which == "articles":
+        articles(int(argv[1]) if len(argv) > 1 else 0)
     if which in ("commandant", "all"):
         commandant()
     return 0

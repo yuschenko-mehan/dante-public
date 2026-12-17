@@ -16,6 +16,7 @@ Never: paid models, money, keys in logs. / Ніколи: платні модел
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -32,6 +33,22 @@ REPORT = OUT / "fleet-report.md"
 MAX_NEW = 8                      # EN: probes of new models per cycle (save quota) / UA: проб нових за цикл
 DEAD_WORDS = ("no longer available", "not a valid model", "model_not_found", "does not exist",
               "is not found", "decommissioned", "not supported")
+# EN: free OpenAI-compatible services around the world (no card). A service joins the scout as soon as the author
+#     puts its key into keys.txt (env name below); the scout then reads /models and probes new ones.
+# UA: безкоштовні OpenAI-сумісні сервіси світу (без картки). Сервіс підключається, щойно автор впише ключ у
+#     keys.txt (назва змінної нижче); далі оглядач читає /models і пробує нові моделі.
+WORLD_FREE = {
+    "CEREBRAS_API_KEY": ("cb-", "https://api.cerebras.ai/v1"),                 # США
+    "SAMBANOVA_API_KEY": ("sn-", "https://api.sambanova.ai/v1"),               # США
+    "MISTRAL_API_KEY": ("ms-", "https://api.mistral.ai/v1"),                   # Франція (безкоштовний рівень Experiment)
+    "GITHUB_TOKEN": ("gh-", "https://models.github.ai/inference"),             # GitHub Models
+    "HF_TOKEN": ("hf-", "https://router.huggingface.co/v1"),                   # Hugging Face (ЄС/США)
+    "NVIDIA_API_KEY": ("nv-", "https://integrate.api.nvidia.com/v1"),          # NVIDIA NIM (безкоштовні кредити)
+    "SILICONFLOW_API_KEY": ("sf-", "https://api.siliconflow.com/v1"),          # Китай/Сингапур
+    "CHUTES_API_KEY": ("ch-", "https://llm.chutes.ai/v1"),                     # децентралізована мережа
+    "CLOUDFLARE_AI_KEY": ("cf-", ""),                                          # потребує account id — лише в звіті
+}
+
 SKIP_IDS = ("whisper", "guard", "tts", "playai", "embed", "orpheus", "image", "vision-preview", "audio", "imagen",
             "veo", "aqa", "learnlm")
 
@@ -116,9 +133,46 @@ def discover(s) -> list[dict]:
                     mid = str(m.get("id", "")).replace("models/", "")
                     if ("flash" in mid or "gemma" in mid) and "tts" not in mid:
                         add("gm-", base, mid, env)
+            else:
+                # EN: any other keyed OpenAI-compatible service / UA: будь-який інший сервіс з ключем
+                pre = next((pf for env_, (pf, b_) in WORLD_FREE.items() if b_ and b_.rstrip("/") == base), "x-")
+                for m in (_get(base + "/models", key).get("data", []) or [])[:200]:
+                    if m.get("id"):
+                        add(pre, base, str(m["id"]), env)
         except Exception as e:
             log_line(f"⚠️ лікар парку: не прочитав список моделей {base[:40]}: {type(e).__name__}")
+    # EN: services from WORLD_FREE whose key exists but which are not in the fleet yet
+    # UA: сервіси з WORLD_FREE, ключ до яких є, а в парку їх ще немає
+    try:
+        from dante.config import _file_keys
+        fk = _file_keys()
+    except Exception:
+        fk = {}
+    for env, (pre, base) in WORLD_FREE.items():
+        key = os.environ.get(env) or fk.get(env)
+        if not key or not base or base in keyed:
+            continue
+        try:
+            for m in (_get(base + "/models", key).get("data", []) or [])[:200]:
+                if m.get("id"):
+                    add(pre, base, str(m["id"]), env)
+        except Exception as e:
+            log_line(f"⚠️ лікар парку: новий сервіс {base[:40]} не відповів: {type(e).__name__}")
     return cands
+
+
+def world_status() -> list[str]:
+    """EN: which world services are connected / waiting for a key. UA: які сервіси світу підключені / чекають ключ."""
+    try:
+        from dante.config import _file_keys
+        fk = _file_keys()
+    except Exception:
+        fk = {}
+    out = []
+    for env, (pre, base) in WORLD_FREE.items():
+        ok = bool(os.environ.get(env) or fk.get(env))
+        out.append(f"- {'✅ ключ є' if ok else '⏳ чекає ключ'}: {env} → {base or 'Cloudflare Workers AI'}")
+    return out
 
 
 def log_line(text: str) -> None:
@@ -314,7 +368,20 @@ def heal() -> dict:
                  f"(без марних запитів), далі повернуться самі")
     # DISCOVER
     added = []
-    for c in discover(s)[:MAX_NEW * 3]:
+    # EN: round-robin across services, services without any live track first (16.12: Gemini candidates took all
+    #     probe slots and the new Mistral key was never tried). UA: по колу між сервісами, спершу ті, де ще
+    #     немає жодної колії (17.12 кандидати Gemini забирали всі проби, і новий ключ Mistral не пробувався).
+    have_base = {p.base_url.rstrip("/") for p in s.providers}
+    groups: dict = {}
+    for c in discover(s):
+        groups.setdefault(c["base_url"].rstrip("/"), []).append(c)
+    order = sorted(groups, key=lambda b: (b in have_base, b))
+    rr = []
+    while any(groups.values()):
+        for b in order:
+            if groups[b]:
+                rr.append(groups[b].pop(0))
+    for c in rr[:MAX_NEW * 3]:
         if len(added) >= MAX_NEW:
             break
         try:
@@ -341,6 +408,7 @@ def heal() -> dict:
             f"- денний ліміт (відпочивають до 00:05 UTC): {', '.join(sorted(daily)) or '—'}",
             f"- нових додано: {len(added)} ({', '.join(added) or '—'})", "", "## Кожна модель"]
     rep += [f"- {n}: {v['res']}" for n, v in sorted(chk.items())]
+    rep += ["", "## Сервіси світу (безкоштовні, без картки)"] + world_status()
     REPORT.write_text("\n".join(rep), encoding="utf-8")
     _act(f"парк: живих {len(ok) + len(added)}, нових {len(added)}, мертвих прибрано {len(dead)}")
     log_line(f"🩺 лікар парку: живих колій {len(ok) + len(added)}, нових {len(added)}, мертвих прибрано {len(dead)}, "

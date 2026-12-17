@@ -345,11 +345,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
     from dante import codemap
     map_text = codemap.context(root, task)
     from dante import gui_logic as _G
-    use_critic = _G.critic_enabled() and not getattr(args, "no_critic", False)
+    # EN: --dry-run never calls a real model: no critic, no contest, no teachers (the test hung on 17.12 when the
+    #     contest switch was on). UA: --dry-run ніколи не кличе справжню модель: без критика, конкурсу й учителів.
+    _dry = bool(getattr(args, "dry_run", False))
+    use_critic = _G.critic_enabled() and not getattr(args, "no_critic", False) and not _dry
     from dante import contest as _K, contest_run as _CR
     import datetime as _dt
     _today = _dt.date.today().isoformat()
-    if (getattr(args, "contest", False) or _G.contest_enabled()) and _CR.used_today(_CR.USAGE_FILE, _today) < _K.DEFAULTS["per_day"]:
+    if not _dry and (getattr(args, "contest", False) or _G.contest_enabled()) and _CR.used_today(_CR.USAGE_FILE, _today) < _K.DEFAULTS["per_day"]:
         from dataclasses import replace as _rep
         from dante.llm import build_llm as _bl
         names = [p.name for p in s.active_providers() if not p.backup][: _K.DEFAULTS["max_models"]]
@@ -367,7 +370,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"  {m}: {'OK' if ok else 'FAIL'} {sc:g}")
         return 0 if out["winner"] else 1
     teacher = None
-    if not getattr(args, "no_teacher", False):
+    if not getattr(args, "no_teacher", False) and not _dry:
         # Academy: up to 3 other models give hints after a failed attempt / Академія: до 3 інших моделей дають підказки
         from dataclasses import replace as _rp
         from dante.llm import build_llm as _bt
