@@ -59,6 +59,7 @@
 | `python -m dante.master` | Майстер: збої з журналів → квитки |
 | `python -m dante.autofix enqueue` / `integrate` / `archive` | самолікування: збої → задачі / вбудувати прийняте / прибрати дублікати |
 | `python -m dante.daily_agents` | Публіцист і Комендант |
+| `python -m dante.publicist report` / `articles [N]` | лише Публіцист: звіт або готові тексти (N — скільки перших місць) |
 | `python -m dante {run|plan|bench|console}` | класичні команди збирача |
 | `python C:\DANTE\dante\knyaz_update4.py` | оновити мураху з GitHub (з відкатом) |
 

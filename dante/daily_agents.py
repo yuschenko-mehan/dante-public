@@ -47,6 +47,22 @@ def _model_say(system: str, user: str, max_tokens: int = 600, avoid: str = "", w
 
 
 def publicist() -> None:
+    """EN: the new Publicist (dante/publicist.py: plan -> links checked -> blocks -> rating -> summary); the old
+           single-pass report stays as a fallback when the models give no plan.
+       UA: новий Публіцист (dante/publicist.py: план -> перевірка посилань -> блоки -> рейтинг -> підсумок); старий
+           звіт в один прохід лишається запасним, коли моделі не дають плану."""
+    try:
+        from dante import publicist as pub
+        st = pub.report(root=D, out=OUT)
+        if st is not None:
+            print(f"publicist report written: {st}")
+            return
+    except Exception as e:
+        print(f"publicist: new pipeline failed ({type(e).__name__}: {str(e)[:120]}), using the old one")
+    _publicist_legacy()
+
+
+def _publicist_legacy() -> None:
     # EN: facts the model may rely on — everything else must be phrased as a PROPOSAL, never as done.
     # UA: факти, на які модель може спиратись; решта — лише як ПРОПОЗИЦІЯ, ніколи як «вже зроблено».
     facts = ("Факти (і тільки вони): ДАНТЕ — безкоштовний самовідновлюваний оркестратор для Windows; керує "
@@ -222,6 +238,17 @@ def write_article(item: dict, facts: str) -> dict:
 
 
 def articles(limit: int = 0) -> int:
+    """EN: ready texts via the new pipeline (outline, checks, Critic, revisions); the old one if it fails.
+       UA: готові тексти новим шляхом (план, перевірки, Критик, доробки); старим, якщо новий упав."""
+    try:
+        from dante import publicist as pub
+        return pub.write_all(limit, root=D)
+    except Exception as e:
+        print(f"articles: new pipeline failed ({type(e).__name__}: {str(e)[:120]}), using the old one")
+    return _articles_legacy(limit)
+
+
+def _articles_legacy(limit: int = 0) -> int:
     rep = OUT / "publicist-report.md"
     if not rep.exists():
         publicist()

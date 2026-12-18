@@ -453,11 +453,21 @@ def _best_complete():
     return complete
 
 
+def _publicist_chat_module():
+    """EN: the built-in, tested dante.publicist_chat first; the Railway draft only if the built-in cannot load.
+       UA: спершу вбудований і перевірений тестами dante.publicist_chat; чернетка Залізниці — лише якщо він не вантажиться."""
+    try:
+        from dante import publicist_chat
+        return publicist_chat
+    except Exception:
+        return _load_draft("publicist_chat", "publicist_chat")
+
+
 def publicist_ask(q: str) -> str:
     if not q:
         return "Напиши питання Публіцисту."
     try:
-        pc = _load_draft("publicist_chat", "publicist_chat")
+        pc = _publicist_chat_module()
     except Exception as e:
         return f"Модуль розмови ще з помилкою (будує Залізниця): {type(e).__name__}"
     if pc is None:
@@ -482,7 +492,10 @@ def publicist_ask(q: str) -> str:
     base = _best_complete()
 
     def complete(system: str, user: str) -> str:
-        # EN: evidence pack goes in front of the conversation. / UA: збірник доказів — перед розмовою.
+        # EN: evidence pack goes in front of the conversation (not in front of a language rewrite).
+        # UA: збірник доказів — перед розмовою (але не перед переписуванням мовою).
+        if system.startswith("Перепиши"):
+            return base(system, user)
         return base(system, ev[:60000] + "\n\n=== Розмова ===\n" + user)
     try:
         return pc.ask(q, complete, D, PUB_HIST, evidence_text=ev)
@@ -492,7 +505,7 @@ def publicist_ask(q: str) -> str:
 
 def publicist_history() -> list:
     try:
-        pc = _load_draft("publicist_chat", "publicist_chat")
+        pc = _publicist_chat_module()
         if not pc:
             return []
         loader = getattr(pc, "load", None) or getattr(pc, "load_history")
