@@ -399,6 +399,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(f"  - {issue}")
     if result.last_run and not result.success:
         print("Last test output:\n" + result.last_run.output[-1500:])
+    try:   # EN: an honest human summary, conclusion first / UA: чесний людський підсумок, висновок першим
+        print("\nПідсумок для автора:\n" + result.report())
+    except Exception:
+        pass
     print(f"Audit log: {audit.path}")
     return 0 if result.success else 1
 

@@ -24,7 +24,12 @@ def test_to_railway_appends_task_and_starts_train(tmp_path, monkeypatch):
     monkeypatch.setattr(kermanych.subprocess, "Popen", lambda *a, **k: started.append(a))
     ans = kermanych.to_railway("Зроби функцію, що рахує ПДВ 20%")
     tasks = json.loads((tmp_path / "train" / "backlog.json").read_text(encoding="utf-8"))
-    assert len(tasks) == 1 and tasks[0]["steps"][0]["out"].endswith(".py")
+    # EN: criteria -> tests (before the code) -> code, as Claude works (2026-12-18).
+    # UA: критерії -> тести (до коду) -> код, як працює Claude.
+    steps = tasks[0]["steps"]
+    assert len(tasks) == 1 and [st["id"] for st in steps] == ["spec", "tests", "code"]
+    assert steps[2]["out"].endswith(".py") and steps[1]["out"].startswith("test_")
+    assert "code" not in steps[1].get("needs", []) and tasks[0]["main"] == steps[2]["out"]
     assert "ПДВ" in tasks[0]["goal"] and started and "Залізниці" in ans
 
 

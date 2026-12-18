@@ -48,6 +48,13 @@ def run_bench(
     repeats: int = 1,
     learn: bool = False,
 ) -> Path:
+    # EN: the Windows console is cp1252/cp866 and cannot print "✓" -> switch to UTF-8 (bench-log ended in a crash).
+    # UA: консоль Windows не друкує «✓» -> перемикаємо на UTF-8 (bench-log закінчувався падінням).
+    try:
+        import sys as _sys
+        _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     by_name = {p.name: p for p in settings.active_providers()}
     missing = [m for m in model_names if m not in by_name]
     if missing:

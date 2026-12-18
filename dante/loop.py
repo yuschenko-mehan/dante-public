@@ -18,6 +18,7 @@ from dante.config import Settings
 from dante.edits import FORMAT_INSTRUCTIONS, parse_edits
 from dante.llm import LLM
 from dante.runner import RunResult, run_command
+from dante.verify_guard import condense_output
 from dante.workspace import Workspace
 
 # Comments in two languages, as at international contests (author's rule, 19.11.2026)
@@ -84,6 +85,50 @@ def _learn(llm, task: str, first_failure: str, path, audit) -> None:
 
 
 CRITIC_SYSTEM = "You are a strict code reviewer. Answer ONLY with JSON."
+CRITIC_FIX_THRESHOLD = 8.0   # below this, with concrete issues, one more attempt is made / нижче — ще одна спроба
+
+
+def _save_failed(ws, touched: list[str], audit) -> str | None:
+    """EN: before rollback keep the last failed attempt in .dante/failed/<time>/ so nothing is lost silently.
+       UA: перед відкатом зберегти останню невдалу спробу в .dante/failed/<час>/, щоб нічого не зникало мовчки."""
+    try:
+        if not touched:
+            return None
+        folder = ws.root / ".dante" / "failed" / time.strftime("%Y%m%d-%H%M%S")
+        for rel in touched:
+            src = ws.resolve(rel)
+            if src.exists():
+                # EN: ".txt" so that compile checks and test discovery never pick the broken copy up.
+                # UA: «.txt», щоб перевірки компіляції й пошук тестів не підхоплювали зламану копію.
+                dst = folder / (rel + ".txt")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(src.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+        rel = folder.relative_to(ws.root).as_posix()
+        audit.log("failed_attempt_saved", folder=rel)
+        return rel
+    except Exception:
+        return None
+
+
+def _ask(llm, system, prompt, ws, settings, test_command, audit, attempt):
+    """EN: one model answer; with settings.agentic the model may READ/LIST/GREP/RUN first (tools_loop).
+       UA: одна відповідь моделі; з settings.agentic модель спершу може READ/LIST/GREP/RUN (tools_loop)."""
+    if not getattr(settings, "agentic", None):
+        return llm.complete(system, prompt), []
+    from dante import tools_loop as TL
+    trace = TL.ToolsTrace()
+    resp = TL.complete_with_tools(
+        llm, system + TL.TOOLS_INSTRUCTIONS, prompt, ws,
+        run_check=lambda: run_command(test_command, ws.root, settings.command_timeout_s),
+        max_rounds=int(getattr(settings, "agentic_rounds", 6) or 6), trace=trace)
+    if trace.actions:
+        audit.log("tool_actions", attempt=attempt, actions=trace.actions[:40])
+        from dataclasses import replace as _r
+        try:
+            resp = _r(resp, prompt_tokens=trace.prompt_tokens, completion_tokens=trace.completion_tokens)
+        except Exception:
+            pass
+    return resp, trace.actions
 
 
 def _panel_llms(settings, fallback, k: int = 3):
@@ -135,6 +180,55 @@ def _review(llm, task, ws, touched, audit, res, settings=None) -> None:
         audit.log("critic", score=res.critic_score, issues=res.critic_issues)
     except Exception:
         res.critic_score, res.critic_issues = None, []
+
+
+def _critic_fix(llm, system, prompt, task, test_command, ws, settings, audit, res, started) -> None:
+    """EN: the critic's notes go BACK into the loop (like the railway's crit step): when the score is below the mark and
+       there are concrete issues, make up to settings.critic_fix_rounds more attempts. The new version is kept only if
+       the tests stay green and the score does not drop; otherwise the passing version is restored. Never raises.
+       UA: зауваження критика повертаються В цикл: якщо бал нижчий за поріг і є конкретні зауваження — ще до
+       critic_fix_rounds спроб. Нова версія лишається, лише якщо тести зелені й бал не впав; інакше повертаємо
+       робочу версію. Винятків не кидає."""
+    rounds = int(getattr(settings, "critic_fix_rounds", 0) or 0)
+    for rnd in range(rounds):
+        try:
+            if res.critic_score is None or res.critic_score >= CRITIC_FIX_THRESHOLD or not res.critic_issues:
+                return
+            if time.monotonic() - started > settings.task_time_limit_s:
+                return
+            notes = "\n".join(f"- {i}" for i in res.critic_issues[:8])
+            p = (prompt + f"\nTHE TESTS PASS NOW. A reviewer scored the solution {res.critic_score:g}/10 with these "
+                 f"issues:\n{notes}\nImprove the code to fix them. The tests must stay green; do not change tests.\n"
+                 f"\nCURRENT FILES:\n{ws.read_files(sorted(set(res.files)))}\n")
+            resp = llm.complete(system, p)
+            edits = parse_edits(resp.content, read=lambda q: ws.resolve(q).read_text(encoding="utf-8")
+                                if ws.resolve(q).exists() else None)
+            written = ws.apply(edits)
+            run = run_command(test_command, ws.root, settings.command_timeout_s)
+            old_score, old_issues, old_passed = res.critic_score, list(res.critic_issues), res.critic_passed
+            if not run.ok or no_tests_ran(run.output):
+                ws.rollback()
+                audit.log("critic_fix_rejected", round=rnd + 1, reason="tests red")
+                return
+            files = sorted(set(res.files + written))
+            _review(llm, task, ws, files, audit, res, settings)
+            if res.critic_score is not None and res.critic_score >= old_score:
+                ws.commit_point()
+                res.files, res.last_run = files, run
+                res.models.append(resp.model)
+                audit.log("critic_fix_accepted", round=rnd + 1, score=res.critic_score)
+            else:
+                ws.rollback()
+                res.critic_score, res.critic_issues, res.critic_passed = old_score, old_issues, old_passed
+                audit.log("critic_fix_rejected", round=rnd + 1, reason="score did not improve")
+                return
+        except Exception as e:  # the passing version always stays / робоча версія лишається завжди
+            try:
+                ws.rollback()
+            except Exception:
+                pass
+            audit.log("critic_fix_error", error=str(e)[:200])
+            return
 
 
 TEACHER_SYSTEM = ("You are a teacher in the academy of a coding assistant. Find the ROOT CAUSE of the failure and give "
@@ -194,6 +288,34 @@ class LoopResult:
     critic_score: float | None = None
     critic_issues: list[str] = field(default_factory=list)
     critic_passed: bool | None = None  # 3-critic panel verdict (tests stay the hard gate) / вердикт панелі
+    tool_actions: list[str] = field(default_factory=list)  # what the model looked at / що модель переглянула
+    failed_patch: str | None = None    # the last failed attempt, kept for review / остання невдала спроба
+
+    def report(self) -> str:
+        """EN: honest result for the author in Ukrainian: done / checked / failed / left.
+           UA: чесний підсумок для автора українською: зроблено / перевірено / не вийшло / лишилось."""
+        from dante import voice
+        if self.success:
+            done = [f"змінено файли: {', '.join(self.files)}" if self.files else "змін у файлах не було"]
+            checked = [f"тести пройшли (спроба {self.attempts})"]
+            if self.critic_score is not None:
+                checked.append(f"критик поставив {self.critic_score:g}/10")
+            left = [f"зауваження критика: {'; '.join(self.critic_issues[:3])}"] if self.critic_issues else []
+            return voice.result_block(done, checked, [], left)
+        n = self.attempts
+        failed = [f"задачу не виконано за {n} {voice.plural(n, ('спробу', 'спроби', 'спроб'))}"]
+        err = self.error or ""
+        if self.llm_failed:
+            failed.append("жодна модель не відповіла: " + err.replace("LLM error: ", "")[:200])
+        elif err.startswith("Time limit"):
+            failed.append("вичерпано ліміт часу на задачу")
+        checked = ["тести запускались і не пройшли"] if self.last_run else []
+        left = ["проєкт повернуто до стану перед задачею"]
+        if self.failed_patch:
+            left.append(f"останню спробу збережено для огляду: {self.failed_patch}")
+        tail = condense_output(self.last_run.output, 600) if self.last_run else ""
+        need = "глянути на помилку нижче або дати задачу простіше." + (f"\n{tail}" if tail else "")
+        return voice.result_block([], checked, failed, left, need)
 
 
 def run_task(
@@ -220,6 +342,7 @@ def run_task(
     hints: list[str] = []
     teachers = ([] if teacher is None else list(teacher) if isinstance(teacher, (list, tuple)) else [teacher])[:3]
     last_run: RunResult | None = None
+    tool_actions: list[str] = []
     audit.log(
         "task_start", task=task, test_command=test_command,
         models=list(settings.order), strategy=settings.strategy,
@@ -277,12 +400,13 @@ def run_task(
         if current:
             prompt += f"\nCURRENT FILES:\n{current}\n"
         if feedback:
-            prompt += f"\nPREVIOUS ATTEMPT FAILED. Test output:\n{feedback}\nFix it.\n"
+            prompt += f"\nPREVIOUS ATTEMPT FAILED. Test output:\n{condense_output(feedback)}\nFix it.\n"
         if hints:
             prompt += "\nACADEMY HINTS (from other models):\n" + "\n".join(f"{i}) {h}" for i, h in enumerate(hints, 1)) + "\n"
 
         try:
-            resp = llm.complete(system, prompt)
+            resp, actions = _ask(llm, system, prompt, ws, settings, test_command, audit, attempt)
+            tool_actions += actions
         except Exception as e:  # network/key errors end the run cleanly
             ws.rollback()
             audit.log("llm_error", attempt=attempt, error=str(e))
@@ -336,8 +460,10 @@ def run_task(
             if attempt > 1 and lessons_path is not None and first_failure:
                 _learn(llm, task, first_failure, lessons_path, audit)
             res = LoopResult(True, attempt, touched, last_run, None, models, tokens[0], tokens[1])
+            res.tool_actions = tool_actions
             if critic:
                 _review(llm, task, ws, touched, audit, res, settings)
+                _critic_fix(llm, system, prompt, task, test_command, ws, settings, audit, res, started)
             return res
         feedback = last_run.output
         first_failure = first_failure or feedback
@@ -348,10 +474,13 @@ def run_task(
             hints = _academy(teachers, task, code, feedback)
             audit.log("academy_hints", attempt=attempt, hints=hints)
 
+    saved = _save_failed(ws, touched, audit)
     ws.rollback()
     audit.log("task_failed", attempts=settings.max_fix_attempts)
-    return LoopResult(False, settings.max_fix_attempts, touched, last_run, "All attempts failed",
-                      models, tokens[0], tokens[1])
+    res = LoopResult(False, settings.max_fix_attempts, touched, last_run, "All attempts failed",
+                     models, tokens[0], tokens[1])
+    res.failed_patch, res.tool_actions = saved, tool_actions
+    return res
 
 
 

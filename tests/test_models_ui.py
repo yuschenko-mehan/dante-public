@@ -38,7 +38,8 @@ class HubInSettingsTest(unittest.TestCase):
         os.environ["DANTE_NO_ROUTING"] = "1"   # routing reorders by live stats / маршрутизація міняє порядок за статистикою
         self.addCleanup(os.environ.pop, "DANTE_NO_ROUTING", None)
         self.assertEqual(config.load_settings(self.d / "none.toml", self.m),
-                         __import__("dataclasses").replace(config.Settings(), planner_always=True))
+                         __import__("dataclasses").replace(config.Settings(), planner_always=True,
+                                                           agentic=True, critic_fix_rounds=1))  # 2026-12-18
 
     def test_models_json_is_protected_from_the_llm(self):
         self.assertIn("models.json", config.Settings().protected_paths)

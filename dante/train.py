@@ -24,7 +24,8 @@ import sys
 import time
 from pathlib import Path
 
-from dante import railway, relay
+from dante import railway, relay, voice
+from dante.verify_guard import condense_output, guard_test_rewrite
 from dante.config import load_settings
 from dante.llm import LLMError, OpenAICompatibleLLM, QuotaExhausted as LLMQuota
 
@@ -36,6 +37,28 @@ CREW = 3
 
 SYS_CODE = ("Ти — сильний інженер Python. Пиши чистий робочий код зі стислими двомовними коментарями "
             "EN+UA. Відповідай ЛИШЕ одним блоком коду ```python ... ``` без пояснень.")
+# EN: a "spec" step writes acceptance criteria (text, not code) before tests and code. / UA: крок «spec» — критерії.
+SYS_SPEC = ("Ти — архітектор. Пишеш стислі перевірні критерії приймання українською: публічний API і приклади "
+            "«вхід → вихід». Без коду реалізації. Відповідай лише текстом критеріїв.")
+
+
+def main_step(task) -> dict:
+    """EN: the step that writes the main module: task["main"] if set, else the first step that is neither a spec
+       nor a test. Old tasks (code first) work as before.
+       UA: крок, що пише головний модуль: task["main"], інакше перший крок, що не критерії і не тест."""
+    steps = task.get("steps") or [{}]
+    want = task.get("main")
+    for st in steps:
+        if want and st.get("out") == want:
+            return st
+    for st in steps:
+        if st.get("kind") != "spec" and not str(st.get("out", "")).startswith("test_"):
+            return st
+    return steps[0]
+
+
+def _fence(name: str) -> str:
+    return "" if name.endswith((".md", ".txt")) else "python"
 
 # EN: generic rules for portable tests (an admin/root ignores permissions; Windows ignores chmod 555 on dirs).
 # UA: загальні правила переносних тестів (адмін/root ігнорує права; Windows ігнорує chmod 555 на теках).
@@ -167,21 +190,22 @@ def make_worker(s, task):
         crew = list(crew)[idx % max(1, len(crew)):] + list(crew)[:idx % max(1, len(crew))]
         user = st["user"]
         src = task.get("src")                                # EN: engine file to fix / UA: файл рушія для виправлення
-        if src and Path(src).exists() and step_id == task["steps"][0]["id"]:
+        if src and Path(src).exists() and step_id == main_step(task).get("id"):
             user += f"\n\nПоточний {Path(src).name} (виправ САМЕ його, збережи публічний API):\n```python\n" \
                     f"{Path(src).read_text(encoding='utf-8', errors='ignore')[:24000]}\n```"
         for dep in st.get("needs", []):                      # EN: pick up previous results / UA: підхопити попереднє
             f = folder / steps[dep]["out"]
             if f.exists():
-                user += f"\n\nВже готовий {f.name} (працюй саме з ним):\n```python\n{f.read_text(encoding='utf-8')}\n```"
+                user += (f"\n\nВже готовий {f.name} (працюй саме з ним):\n```{_fence(f.name)}\n"
+                         f"{f.read_text(encoding='utf-8')}\n```")
         for name in crew:                                    # EN: tracks of this train / UA: колії цього потяга
             p = _provider(s, name)
             if not p:
                 continue
             _act(f"{task['id']}/{step_id}: потяг [{', '.join(crew)}] — колія {name}")
             try:
-                r = OpenAICompatibleLLM(p, s).complete(SYS_CODE, user, max_tokens=3000,
-                                                       timeout_s=180, retries=1)
+                r = OpenAICompatibleLLM(p, s).complete(SYS_SPEC if st.get("kind") == "spec" else SYS_CODE, user,
+                                                       max_tokens=3000, timeout_s=180, retries=1)
             except LLMQuota as e:
                 railway.mark_exhausted(name)
                 TRACE.append(f"  ⛔ {task['id']}/{step_id} @ {name}: квота вичерпана — колію на кулдаун")
@@ -202,8 +226,14 @@ def make_worker(s, task):
             except Exception as e:
                 TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: {type(e).__name__}: {str(e)[:90]}")
                 continue
-            code = _extract_code(r.content)
-            if len(code) < 40 or ("def " not in code and "import" not in code):
+            if st.get("kind") == "spec":                      # EN: criteria are text / UA: критерії — текст
+                code = (r.content or "").strip() + "\n"
+                if len(code) < 80:
+                    TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: критерії надто короткі")
+                    continue
+            else:
+                code = _extract_code(r.content)
+            if st.get("kind") != "spec" and (len(code) < 40 or ("def " not in code and "import" not in code)):
                 TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: відповідь — не код")
                 continue
             folder.mkdir(parents=True, exist_ok=True)
@@ -372,7 +402,8 @@ def _run() -> int:
            f"Колії ({len(free)}): {', '.join(free) or '—'}", ""]
     cloud = [n for n in free if not _is_local(_provider(s, n))]
     local = [n for n in free if n not in cloud]
-    for ti, task in enumerate(load_tasks()):
+    tasks_run = load_tasks()
+    for ti, task in enumerate(tasks_run):
         if ti % SHARD_N != SHARD_I:
             continue
         TRACE.clear()
@@ -386,7 +417,8 @@ def _run() -> int:
         green, summary, details = verify(task) if cp.get("status") == "done" else (False, "очікує кроків", "")
         # EN: red tests -> repair step goes to the NEXT train with code + tests + the error (max 2 rounds).
         # UA: червоні тести -> крок ремонту везе НАСТУПНИЙ потяг: код + тести + помилка (до 2 кіл).
-        main_out = task["steps"][0]["out"]
+        main_out = main_step(task)["out"]
+        main_id = main_step(task)["id"]
         test_steps = [st for st in task["steps"] if st["out"].startswith("test_")]
         test_ids = [st["id"] for st in test_steps]
         test_out = test_steps[0]["out"] if test_steps else ""
@@ -401,12 +433,12 @@ def _run() -> int:
         if (not green and cp.get("status") == "done" and done_fix and len(done_fix) % 6 == 0
                 and len(done_fix) // 6 + 1 <= 3 and f"v{len(done_fix) // 6 + 1}code" not in done_all):
             vn = len(done_fix) // 6 + 1
-            base = task["steps"][0]
+            base = main_step(task)
             tst = [st for st in task["steps"] if st["out"].startswith("test_")][:1]
             task["steps"].append({"id": f"v{vn}code", "out": base["out"], "user": (
                 base["user"] + f"\n\nУВАГА: попередній варіант не пройшов тести за {len(done_fix)} ремонтів. "
                 f"Спроектуй ІНШИЙ варіант реалізації (варіант {vn}): простіший і надійніший, той самий публічний API. "
-                f"Останні помилки:\n{details[-800:]}")})
+                f"Останні помилки:\n{condense_output(details, 800)}")})
             if tst:
                 task["steps"].append({"id": f"v{vn}tests", "out": tst[0]["out"], "needs": [f"v{vn}code"],
                                       "user": tst[0]["user"] + " Пиши тести під НОВИЙ варіант модуля, що поданий нижче."})
@@ -429,11 +461,28 @@ def _run() -> int:
             else:
                 ask = (f"Виправ модуль {main_out} так, щоб тести пройшли, не ламаючи задуму. "
                        f"Поверни ПОВНИЙ виправлений {main_out}.")
-            task["steps"].append({"id": fid, "out": target, "needs": [task["steps"][0]["id"]] + test_ids,
-                                  "user": f"Тести падають. Вивід прогону:\n{details[-1200:]}\n\n{ask}"})
+            task["steps"].append({"id": fid, "out": target, "needs": [main_id] + test_ids,
+                                  "user": f"Тести падають. Вивід прогону:\n{condense_output(details, 1200)}\n\n{ask}"})
+            old_test = ""
+            if fix_tests:                     # EN: snapshot to guard the rewrite / UA: знімок, щоб захистити тест
+                try:
+                    old_test = (PROJ / task["id"] / test_out).read_text(encoding="utf-8")
+                except OSError:
+                    old_test = ""
             _act(f"{task['id']}: ремонт {k} ({'тест' if fix_tests else 'модуль'}) — везе наступний потяг")
             cp = relay.run_relay(task["id"], [st["id"] for st in task["steps"]],
                                  make_worker(s, task), free, k=CREW)
+            if fix_tests and old_test:
+                # EN: a repaired test may not lose checks (no "green by deleting asserts").
+                # UA: відремонтований тест не може втратити перевірки (не «зелено, бо видалили assert»).
+                tf = PROJ / task["id"] / test_out
+                try:
+                    ok, why = guard_test_rewrite(old_test, tf.read_text(encoding="utf-8"))
+                except OSError:
+                    ok, why = True, "файлу тесту немає"
+                if not ok:
+                    tf.write_text(old_test, encoding="utf-8")
+                    TRACE.append(f"  🛡 {task['id']}/{fid}: переписаний тест відхилено ({why}) — старий тест повернуто")
             green, summary, details = verify(task)
         # EN: CRITIC gate after green tests; if the panel doesn't accept -> next train improves by its notes.
         # UA: гейт КРИТИКА після зелених тестів; не прийняв -> наступний потяг доробляє за зауваженнями.
@@ -450,7 +499,7 @@ def _run() -> int:
             if not v["passed"] and v["scores"]:
                 k = len([d for d in done if d.startswith("crit")]) + 1
                 notes = "; ".join(v["issues"][:8]) or "низька оцінка без деталей"
-                task["steps"].append({"id": f"crit{k}", "out": main_out, "needs": [task["steps"][0]["id"]] + test_ids,
+                task["steps"].append({"id": f"crit{k}", "out": main_out, "needs": [main_id] + test_ids,
                                       "user": (f"Критики оцінили модуль {v['scores']} і зауважили: {notes}. Покращ "
                                                f"{main_out} за цими зауваженнями; тести мають лишитися зеленими. "
                                                f"Поверни ПОВНИЙ {main_out}.")})
@@ -474,6 +523,9 @@ def _run() -> int:
         rep.append(f"Чернетки: C:\\DANTE\\projects\\{task['id']}\\")
         rep.append("")
         _act(f"{task['id']}: {cp.get('status')}, тести {'зелені' if green else 'червоні'}")
+    # EN: 1-3 human sentences on top, conclusion first. / UA: 1-3 людські речення вгорі, висновок першим.
+    if STATUS:
+        rep[1:1] = [voice.summarize_train_status(STATUS, {t["id"]: t.get("goal", t["id"])[:60] for t in tasks_run}), ""]
     rep.append("## Які ШІ возили код у цьому рейсі")
     rep.append(", ".join(f"{k}: {v}" for k, v in sorted(USED.items(), key=lambda x: -x[1])) or "— (нових кроків не було)")
     OUT.mkdir(parents=True, exist_ok=True)

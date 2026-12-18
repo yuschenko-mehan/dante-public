@@ -134,6 +134,11 @@ class Settings:
     # Нові підсистеми: типово ВИМКНЕНО — поведінка не змінюється, доки не ввімкнути в dante.toml.
     critic_panel: bool = False   # loop._review: 3-critic panel (median>=8 or 2-of-3), not one critic / панель 3 критиків
     council: bool = False        # loop.run_task: short council before the first attempt / нарада перед спробою
+    # Claude-style completion (2026-12-18). None = ON for real runs (load_settings), OFF for bare Settings() in tests.
+    # Доведення задач як у Claude. None = увімкнено при звичайному запуску, вимкнено для Settings() у тестах.
+    agentic: bool | None = None          # model may READ/LIST/GREP/RUN before writing / модель спершу дивиться
+    agentic_rounds: int = 6              # max look-rounds per attempt / скільки разів може подивитись за спробу
+    critic_fix_rounds: int | None = None  # extra attempts on the critic's notes (None -> 1) / доробка за критиком
 
     # Money (see wallet.py). Paid models are never used unless allow_paid = true AND the
     # author confirms the estimated cost twice. Limits in USD; 0 = nothing may be spent.
@@ -195,6 +200,10 @@ def load_settings(path: Path | None = None, models_path: Path | None = None) -> 
     if s.planner_always is None:
         import dataclasses
         s = dataclasses.replace(s, planner_always=True)
+    if s.agentic is None or s.critic_fix_rounds is None:
+        import dataclasses
+        s = dataclasses.replace(s, agentic=True if s.agentic is None else s.agentic,
+                                critic_fix_rounds=1 if s.critic_fix_rounds is None else s.critic_fix_rounds)
     import os
     if os.environ.get("DANTE_NO_ROUTING") == "1":
         return s

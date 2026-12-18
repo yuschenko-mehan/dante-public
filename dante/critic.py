@@ -14,8 +14,9 @@ def critic_prompt(task, diff):
     return (
         f"Task: {task}\n"
         f"Diff:\n{diff}\n"
-        "Please provide ONLY a JSON object with keys \"score\" (0-10) and \"issues\" (list of strings). "
-        "The response must be valid JSON. Include the words score, issues and JSON in your answer."
+        "Answer with ONLY a JSON object with keys \"score\" (0-10) and \"issues\" (list of strings). "
+        "Each issue must be concrete and fixable (what is wrong and where). Score 10 only when you see nothing to fix. "
+        "The response must be valid JSON."
     )
 
 def _extract_first_json(text):
@@ -23,6 +24,35 @@ def _extract_first_json(text):
     Returns the substring or None.
     Витягує перший підрядок {...}, який виглядає як JSON.
     """
+    # EN: balanced braces, strings respected: an issue with "}" inside no longer breaks parsing.
+    # UA: збалансовані дужки з урахуванням рядків: зауваження з «}» більше не ламає розбір.
+    text = text or ""
+    start = text.find("{")
+    while start != -1:
+        depth, in_str, esc = 0, False, False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    candidate = text[start:i + 1]
+                    try:
+                        json.loads(candidate)
+                        return candidate
+                    except Exception:
+                        break
+        start = text.find("{", start + 1)
     match = re.search(r'\{.*?\}', text, re.DOTALL)
     return match.group(0) if match else None
 
