@@ -120,7 +120,13 @@ def _http_get(url: str, timeout: int = 10):
 
 def _http_post(url: str, obj: dict, timeout: int = 60):
     body = json.dumps(obj).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    # EN: the dashboard accepts POST only with its token (19.12) / UA: дашборд приймає POST лише з токеном (19.12)
+    tk = ""
+    try:
+        tk = (D / "web-token.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "X-Dante-Token": tk})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, r.read().decode("utf-8", "replace")
 

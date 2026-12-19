@@ -272,6 +272,10 @@ def make_handler(base: Path, token: str, project: str):
             # Перевизначено, щоб не виводити нічого – ніколи не друкує токен.
             return
 
+        def _client_ok(self) -> bool:
+            """Only LAN / Tailscale / this PC. / Лише Wi-Fi-мережа, Tailscale, цей ПК."""
+            return is_private_client(str(self.client_address[0]))
+
         def _check_token(self) -> bool:
             """Validate the 't' query parameter against the expected token."""
             query = urllib.parse.urlparse(self.path).query
@@ -282,6 +286,11 @@ def make_handler(base: Path, token: str, project: str):
             return check_token(t_vals[0], token)
 
         def do_GET(self):
+            if not self._client_ok():
+                self.send_response(HTTPStatus.FORBIDDEN)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if not self._check_token():
                 self.send_response(HTTPStatus.UNAUTHORIZED)
                 self.end_headers()
@@ -299,6 +308,8 @@ def make_handler(base: Path, token: str, project: str):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("Referrer-Policy", "no-referrer")   # EN: token never leaks in Referer / UA: токен не в Referer
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(encoded)
 
@@ -327,6 +338,9 @@ def make_handler(base: Path, token: str, project: str):
             except Exception:
                 body = b""
 
+            if not self._client_ok():
+                self._send_zero_length_response(HTTPStatus.FORBIDDEN)
+                return
             if not self._check_token():
                 self._send_zero_length_response(HTTPStatus.UNAUTHORIZED)
                 return
@@ -394,14 +408,212 @@ def load_or_make_token(base: Path) -> str:
     return t
 
 
-def start(base: Path, port: int = 47950, project: Optional[str] = None, host: str = "0.0.0.0"):
-    """Start the panel in a daemon thread. Returns (server, thread, token).
-    Запустити панель у фоновому потоці. Повертає (server, thread, token)."""
+# ----------------------------------------------------------------------
+# Listening addresses (audit 18.12, home Wi-Fi 19.12) / Адреси прослуховування (аудит 18.12, домашня Wi-Fi 19.12)
+# ----------------------------------------------------------------------
+# EN: before 19.12 the panel listened on 0.0.0.0 and answered ANY caller that had the token, including a
+#     router port-forward from the internet. Now:
+#       - it listens only on this PC's PRIVATE addresses: home Wi-Fi/LAN (192.168.x, 10.x, 172.16-31.x) and
+#         Tailscale (100.64.0.0/10); never on a public address;
+#       - it answers only callers from private networks (LAN, Tailscale, this PC); a caller from the internet
+#         gets 403 even with the token (protects against a router port-forward or 0.0.0.0 set by hand);
+#       - the token is still required for everything;
+#       - a watcher adds listeners when Wi-Fi gets a new address or Tailscale comes up later than the pult.
+#     base/panel-host.txt or env DANTE_PANEL_HOST overrides the choice: a comma list of addresses, or the words
+#     "wifi" (LAN only), "tailscale" (Tailscale only), "local" (this PC only).
+# UA: до 19.12 панель слухала 0.0.0.0 і відповідала БУДЬ-КОМУ з токеном, навіть через проброс порту на роутері
+#     з інтернету. Тепер:
+#       - слухає лише ПРИВАТНІ адреси цього ПК: домашню Wi-Fi/мережу (192.168.x, 10.x, 172.16-31.x) і Tailscale
+#         (100.64.0.0/10); ніколи не публічну адресу;
+#       - відповідає лише абонентам із приватних мереж (Wi-Fi, Tailscale, цей ПК); з інтернету — 403 навіть
+#         з токеном (захист від пробросу порту на роутері або вписаного вручну 0.0.0.0);
+#       - токен, як і раніше, потрібен на все;
+#       - сторож додає слухачів, коли Wi-Fi отримує нову адресу або Tailscale піднімається пізніше за пульт.
+#     base/panel-host.txt або змінна DANTE_PANEL_HOST перекриває вибір: адреси через кому або слова
+#     «wifi» (лише домашня мережа), «tailscale» (лише Tailscale), «local» (лише цей ПК).
+HOST_FILE_NAME = "panel-host.txt"
+HOST_ENV = "DANTE_PANEL_HOST"
+_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+_CLIENT_NETS = _LAN_NETS + ("100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+                            "::1/128", "fc00::/7", "fe80::/10", "fd7a:115c:a1e0::/48")
+
+
+def _in(ip: str, nets) -> bool:
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    if getattr(a, "ipv4_mapped", None):
+        a = a.ipv4_mapped
+    return any(a in ipaddress.ip_network(n) for n in nets if ipaddress.ip_network(n).version == a.version)
+
+
+def is_tailscale_ip(ip: str) -> bool:
+    """True for 100.64.0.0/10 (Tailscale CGNAT range). / True для діапазону Tailscale 100.64.0.0/10."""
+    return _in(ip, ("100.64.0.0/10",))
+
+
+def is_lan_ip(ip: str) -> bool:
+    """True for home/office private IPv4 (192.168.x, 10.x, 172.16-31.x). / True для приватних IPv4 Wi-Fi/мережі."""
+    return _in(ip, _LAN_NETS)
+
+
+def is_private_client(ip: str) -> bool:
+    """EN: may this caller use the panel? LAN, Tailscale, this PC (IPv4/IPv6). Public internet: no.
+    UA: чи може цей абонент користуватись панеллю? Wi-Fi/мережа, Tailscale, цей ПК. Публічний інтернет: ні."""
+    return _in(ip, _CLIENT_NETS)
+
+
+def _local_ipv4() -> List[str]:
+    """EN: this PC's IPv4 addresses (UDP connect sends no packets). / UA: IPv4-адреси ПК (UDP connect нічого не шле)."""
+    import socket
+    found: List[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    # EN: default route (usually Wi-Fi) and the route to Tailscale's MagicDNS address
+    # UA: основний маршрут (зазвичай Wi-Fi) і маршрут до адреси MagicDNS Tailscale
+    for probe in ("192.0.2.1", "100.100.100.100"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+                so.connect((probe, 53))
+                found.append(so.getsockname()[0])
+        except OSError:
+            pass
+    out: List[str] = []
+    for ip in found:
+        if ip not in out:
+            out.append(ip)
+    return out
+
+
+def find_tailscale_ip(addresses: Optional[List[str]] = None) -> Optional[str]:
+    """First Tailscale address of this PC or None. / Перша адреса Tailscale цього ПК або None."""
+    for ip in (addresses if addresses is not None else _local_ipv4()):
+        if is_tailscale_ip(ip):
+            return ip
+    return None
+
+
+def choose_hosts(base: Path, env: Optional[Dict[str, str]] = None,
+                 addresses: Optional[List[str]] = None) -> tuple:
+    """Return (hosts, why). Default: Tailscale + home Wi-Fi addresses, else 127.0.0.1.
+    Повертає (адреси, чому). За замовчуванням: Tailscale + адреси домашньої Wi-Fi, інакше 127.0.0.1."""
+    import os
+    env = os.environ if env is None else env
+    manual = (env.get(HOST_ENV) or "").strip()
+    if not manual:
+        try:
+            manual = (Path(base) / HOST_FILE_NAME).read_text(encoding="utf-8").strip()
+        except OSError:
+            manual = ""
+    addrs = addresses if addresses is not None else _local_ipv4()
+    ts = [a for a in addrs if is_tailscale_ip(a)][:1]
+    lan = [a for a in addrs if is_lan_ip(a)]
+    word = manual.lower()
+    if word == "local":
+        return ["127.0.0.1"], "local only / лише цей ПК (panel-host.txt)"
+    if word == "tailscale":
+        return (ts or ["127.0.0.1"]), "Tailscale only / лише Tailscale (panel-host.txt)"
+    if word == "wifi":
+        return (lan or ["127.0.0.1"]), "home Wi-Fi only / лише домашня мережа (panel-host.txt)"
+    if manual:
+        hosts = [h.strip() for h in manual.replace(";", ",").split(",") if h.strip()]
+        return hosts, "set by author / задано автором"
+    hosts = ts + lan
+    if hosts:
+        why = " + ".join(x for x, ok in (("Tailscale", ts), ("Wi-Fi", lan)) if ok)
+        return hosts, why
+    return ["127.0.0.1"], ("no Wi-Fi or Tailscale address yet: panel only on this PC for now / "
+                           "ще немає адреси Wi-Fi чи Tailscale: панель поки лише на цьому ПК")
+
+
+def choose_host(base: Path, env: Optional[Dict[str, str]] = None,
+                addresses: Optional[List[str]] = None) -> tuple:
+    """First of choose_hosts() (kept for callers that want one). / Перша з choose_hosts()."""
+    hosts, why = choose_hosts(base, env, addresses)
+    return hosts[0], why
+
+
+def _serve(base: Path, port: int, project: Optional[str], host: str):
     import threading
     from http.server import ThreadingHTTPServer
-    base = Path(base)
     token = load_or_make_token(base)
     server = ThreadingHTTPServer((host, port), make_handler(base, token, project or str(base / "dante")))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread, token
+
+
+def start(base: Path, port: int = 47950, project: Optional[str] = None, host: Optional[str] = None,
+          say=None, wait_s: Optional[float] = None, step_s: float = 60):
+    """Start the panel in daemon threads. Returns (server, thread, token) of the first listener.
+    EN: host given -> listen exactly there. host=None -> every address of choose_hosts(base); an address that
+        cannot be bound is skipped; nothing bound -> 127.0.0.1. A watcher then checks every step_s seconds
+        (for wait_s seconds, None = while the pult runs) and adds listeners for new Wi-Fi/Tailscale addresses.
+    UA: host задано -> слухати саме там. host=None -> усі адреси choose_hosts(base); адресу, яку не вдалося
+        зайняти, пропускаємо; нічого не вдалося -> 127.0.0.1. Далі сторож кожні step_s секунд (wait_s секунд,
+        None = поки працює пульт) додає слухачів для нових адрес Wi-Fi/Tailscale."""
+    import threading
+    import time
+    base = Path(base)
+    if host:
+        return _serve(base, port, project, host)
+    say = say or (lambda *a: None)
+    hosts, why = choose_hosts(base)
+    started: Dict[str, Any] = {}
+    first = None
+    for h in hosts:
+        try:
+            res = _serve(base, port if first is None else first[0].server_address[1], project, h)
+        except OSError as e:
+            say(f"panel: cannot listen on {h} ({e}) / панель: адреса {h} недоступна")
+            continue
+        started[h] = res
+        first = first or res
+    if first is None:
+        first = _serve(base, port, project, "127.0.0.1")
+        started["127.0.0.1"] = first
+        why = "fallback / запасна"
+    real_port = first[0].server_address[1]
+    for h in started:
+        say(f"DANTE panel: http://{h}:{real_port}/?t=<see panel-token.txt> ({why}) / панель для телефона запущена")
+    if any(h in ("0.0.0.0", "::") for h in started):
+        say("NOTE: panel on all addresses (panel-host.txt); internet callers are still refused / "
+            "панель на всіх адресах; абоненти з інтернету все одно відхиляються")
+
+    def manual_set() -> bool:
+        import os
+        if (os.environ.get(HOST_ENV) or "").strip():
+            return True
+        try:
+            return bool((base / HOST_FILE_NAME).read_text(encoding="utf-8").strip())
+        except OSError:
+            return False
+
+    def watch():
+        end = None if wait_s is None else time.monotonic() + wait_s
+        while end is None or time.monotonic() < end:
+            time.sleep(step_s)
+            try:
+                want, _w = choose_hosts(base)
+            except Exception:
+                continue
+            for h in want:
+                if h in started or h == "127.0.0.1":
+                    continue
+                if manual_set() and not (is_lan_ip(h) or is_tailscale_ip(h)):
+                    continue
+                try:
+                    started[h] = _serve(base, real_port, project, h)
+                    say(f"DANTE panel: new address http://{h}:{real_port}/?t=<see panel-token.txt> / "
+                        "нова адреса для телефона")
+                except OSError as e:
+                    say(f"panel: cannot listen on {h} ({e}) / адреса {h} недоступна")
+                    started[h] = None   # EN: do not retry every minute / UA: не пробувати щохвилини
+
+    threading.Thread(target=watch, daemon=True).start()
+    return first

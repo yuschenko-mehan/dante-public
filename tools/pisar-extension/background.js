@@ -10,6 +10,26 @@ const SITES = {
 const KEEP_DAYS = 3;          // EN: archive DANTE chats after 3 days / UA: архівувати чати Данте через 3 дні
 let busy = false;
 
+// EN: 0.1.6 — DANTE asks for its token on every /api/pisar/* call (audit 18.12). The token sits in the
+//     dashboard page (<meta name="dante-token">); only this PC and this extension can read that page.
+// UA: 0.1.6 — Данте вимагає токен на кожен /api/pisar/* (аудит 18.12). Токен лежить у сторінці дашборда;
+//     прочитати її можуть лише цей ПК і це розширення.
+let TOKEN = "";
+
+async function readToken(base) {
+  try {
+    const html = await (await fetch(`${base}/`, { cache: "no-store" })).text();
+    const m = html.match(/name="dante-token" content="([^"]+)"/);
+    TOKEN = m ? m[1] : "";
+  } catch (e) { TOKEN = ""; }
+}
+
+function api(url, opts = {}) {
+  const o = Object.assign({ cache: "no-store" }, opts);
+  o.headers = Object.assign({}, opts.headers || {}, { "X-Dante-Token": TOKEN });
+  return fetch(url, o);
+}
+
 async function dante() {
   const cached = (await chrome.storage.local.get("port")).port;
   const ports = cached ? [cached] : [];
@@ -17,7 +37,12 @@ async function dante() {
   for (const p of ports) {
     try {
       const r = await fetch(`http://127.0.0.1:${p}/api/status`, { cache: "no-store" });
-      if (r.ok) { await chrome.storage.local.set({ port: p }); return `http://127.0.0.1:${p}`; }
+      if (r.ok) {
+        await chrome.storage.local.set({ port: p });
+        const base = `http://127.0.0.1:${p}`;
+        await readToken(base);
+        return base;
+      }
     } catch (e) {}
   }
   return null;
@@ -49,7 +74,8 @@ async function finish(tabId, res) {
     return startJob(j.task, j.base, true);
   }
   try {
-    await fetch(`${j.base}/api/pisar/result`, {
+    if (!TOKEN) await readToken(j.base);
+    await api(`${j.base}/api/pisar/result`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: j.id, text: res.text || "", url: res.url || "", error: res.ok ? "" : (res.error || "?") }),
     });
@@ -84,7 +110,7 @@ async function tick() {
     const base = await dante();
     if (!base) return;
     // EN: a task for any site / UA: задача для будь-якого сайту
-    const r = await fetch(`${base}/api/pisar/next?sites=${Object.keys(SITES).join(",")}`, { cache: "no-store" });
+    const r = await api(`${base}/api/pisar/next?sites=${Object.keys(SITES).join(",")}`);
     const task = await r.json();
     if (task && task.id) {
       // EN: 0.1.3 — no long sendMessage (the service worker was killed while waiting); the page reports back itself.
@@ -97,13 +123,13 @@ async function tick() {
     for (const [tid, j] of Object.entries(jobs0))
       if (Date.now() - j.t > 360000) await finish(Number(tid), { ok: false, error: "сторінка не повідомила результат за 6 хв" });
     // EN: Cleaner — archive old DANTE chats (archive only, never delete) / UA: Прибиральник — лише архів
-    const c = await (await fetch(`${base}/api/pisar/cleanup?keep_days=${KEEP_DAYS}`, { cache: "no-store" })).json();
+    const c = await (await api(`${base}/api/pisar/cleanup?keep_days=${KEEP_DAYS}`)).json();
     const item = (c.items || [])[0];
     if (item) {
       const tab = await chrome.tabs.create({ url: item.url, active: false });
       await waitTabComplete(tab.id);
       const res = await sendToTab(tab.id, { type: "archive", url: item.url });
-      await fetch(`${base}/api/pisar/archived`, {
+      await api(`${base}/api/pisar/archived`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: item.url, ok: !!res.ok, note: res.note || res.error || "" }),
       });

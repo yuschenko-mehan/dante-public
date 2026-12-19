@@ -2,10 +2,10 @@
 webform.py — DANTE's single friendly web dashboard (Win11): chat + status + reports + file drop.
 webform.py — єдиний дружній веб-дашборд Данте (Win11): чат + стан + звіти + закидання файлів.
 
-EN: ONE local page (127.0.0.1, no token). Talk to Kermanych, see live status, Master tickets,
+EN: ONE local page (127.0.0.1, token in C:\\DANTE\\web-token.txt, own origin only). Talk to Kermanych, see live status, Master tickets,
     Publicist, Commandant, Release, training, "what we need from you", and DROP A FILE: images are
     described by the vision model (reader-with-eyes), text files show their first lines.
-UA: ОДНА локальна сторінка (127.0.0.1, без токена). Розмова з Керманичем, стан, квитки Майстра,
+UA: ОДНА локальна сторінка (127.0.0.1, токен у C:\\DANTE\\web-token.txt, лише власне джерело). Розмова з Керманичем, стан, квитки Майстра,
     Публіцист, Комендант, Реліз, навчання, «що від тебе треба», і ЗАКИДАННЯ ФАЙЛУ: зображення
     описує модель зору (читач-з-очима), текстові — показують перші рядки.
 
@@ -31,6 +31,86 @@ INBOX, OUTBOX, FIXES = D / "inbox", D / "outbox", D / "master" / "fixes"
 UPLOAD_DIR = INBOX / "files"
 REPO_URL = "https://github.com/yuschenko-mehan/dante-public"
 MAX_UPLOAD = 12 * 1024 * 1024
+
+# ---------------------------------------------------------------- request guard (audit 18.12)
+# EN: before 19.12 ANY website open in the author's browser could POST here (no token, no Origin check):
+#     a hidden form could add a "model" with base_url of the attacker and key_env=GROQ_API_KEY, and the
+#     model check then sent the Groq key there. Now: (1) Host must be 127.0.0.1/localhost (DNS rebinding),
+#     (2) a browser Origin must be this page (or the «Писар» extension on /api/pisar/*),
+#     (3) every POST and every /api/pisar/* call needs the token from C:\DANTE\web-token.txt
+#     (the page itself gets it in <meta name="dante-token">; other sites cannot read the page).
+# UA: до 19.12 БУДЬ-ЯКИЙ сайт у браузері автора міг слати сюди POST (без токена й перевірки джерела):
+#     прихована форма могла додати «модель» з адресою зловмисника і key_env=GROQ_API_KEY, а перевірка
+#     моделі відсилала туди ключ Groq. Тепер: (1) Host лише 127.0.0.1/localhost (захист від DNS rebinding),
+#     (2) Origin браузера — лише ця сторінка (або розширення «Писар» на /api/pisar/*),
+#     (3) кожен POST і кожен /api/pisar/* — з токеном з C:\DANTE\web-token.txt
+#     (сторінка отримує його в <meta name="dante-token">; чужі сайти прочитати сторінку не можуть).
+TOKEN_FILE = D / "web-token.txt"
+TOKEN_HEADER = "X-Dante-Token"
+_TOKEN = {"v": ""}
+
+
+def load_or_make_token(path: Path | None = None) -> str:
+    """EN: read the web token (>= 24 chars) or make and save a new one. / UA: прочитати токен або створити."""
+    import secrets
+    path = Path(path) if path else TOKEN_FILE
+    try:
+        t = path.read_text(encoding="utf-8").strip()
+        if len(t) >= 24:
+            return t
+    except OSError:
+        pass
+    t = secrets.token_urlsafe(32)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(t + "\n", encoding="utf-8")
+    except OSError:
+        pass  # EN: token still works for this run / UA: токен працює хоча б у цьому запуску
+    return t
+
+
+def read_token(path: Path | None = None) -> str:
+    """EN: for local tools (testers): the saved token or "". / UA: для локальних інструментів: токен або ""."""
+    try:
+        return (Path(path) if path else TOKEN_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _own_origins(port: int) -> set[str]:
+    return {f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}"}
+
+
+def request_allowed(method: str, path: str, headers, token: str, port: int) -> tuple[bool, str]:
+    """EN: decide if a request may run. Returns (ok, reason). Pure: easy to test.
+    UA: вирішити, чи можна виконати запит. Повертає (так/ні, причина). Без побічних дій — легко тестувати."""
+    import hmac
+    get = (lambda k: (headers.get(k) or "").strip())
+    host = get("Host").lower()
+    own_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+    if host not in own_hosts:
+        return False, "bad host"
+    route = path.split("?", 1)[0]
+    pisar = route.startswith("/api/pisar/")
+    origin = get("Origin")
+    extension = origin.startswith("chrome-extension://")
+    if origin and origin not in _own_origins(port) and not (extension and pisar):
+        return False, "foreign origin"
+    given = get(TOKEN_HEADER)
+    good = bool(token) and bool(given) and hmac.compare_digest(given.encode(), token.encode())
+    if good:
+        return True, "token"
+    if method == "GET" and not pisar:
+        # EN: read-only pages and status: other sites cannot read the answer (no CORS, Host checked).
+        # UA: лише читання: чужі сайти відповідь не прочитають (без CORS, Host перевірено).
+        return True, "read-only"
+    if pisar and extension:
+        # EN: old «Писар» (before 0.1.6) sends no token; a browser never lets a website fake this Origin.
+        # UA: старий «Писар» (до 0.1.6) без токена; сайт не може підробити такий Origin у браузері.
+        return True, "pisar extension"
+    return False, "no token"
+
+
 
 
 def _read(p: Path, limit: int = 4000) -> str:
@@ -388,6 +468,31 @@ def check_models(only: str = "") -> str:
     return "Перевіряю " + (only or "усі безкоштовні моделі") + " — результат з'явиться в таблиці."
 
 
+def _host(url: str) -> str:
+    from urllib.parse import urlparse
+    try:
+        return (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def key_host_ok(key_env: str, base_url: str, providers=None) -> bool:
+    """EN: may a model at base_url use the EXISTING key key_env? Only if a known provider already sends
+       that key to the same host (or nobody uses that key name yet).
+    UA: чи може модель на base_url брати НАЯВНИЙ ключ key_env? Лише якщо відомий постачальник уже шле
+       цей ключ на ту саму адресу (або цим іменем ключа ще ніхто не користується)."""
+    if providers is None:
+        try:
+            from dante.config import load_settings
+            providers = load_settings().providers
+        except Exception:
+            return False   # EN: unsure -> refuse / UA: не впевнені -> ні
+    hosts = {_host(getattr(p, "base_url", "")) for p in providers if getattr(p, "api_key_env", "") == key_env}
+    if not hosts:
+        return True
+    return _host(base_url) in hosts
+
+
 def add_model(d: dict) -> str:
     from dante import models_hub
     from dante.config import KEYS_FILE, MODELS_FILE
@@ -398,6 +503,11 @@ def add_model(d: dict) -> str:
     entry = {"name": name, "base_url": str(d.get("base_url", "")).strip(), "model": str(d.get("model", "")).strip(),
              "key_env": key_env if needs_key else "", "needs_key": needs_key, "paid": False,
              "note": "додано з веб-панелі"}
+    if needs_key and not key and not key_host_ok(key_env, entry["base_url"]):
+        # EN: an existing key (e.g. GROQ_API_KEY) is never sent to a NEW host from the web: type the key itself.
+        # UA: наявний ключ (напр. GROQ_API_KEY) з вебу ніколи не йде на НОВУ адресу: введіть сам ключ.
+        return (f"Не додано: ключ {key_env} уже належить іншій адресі. Щоб не віддати його чужому сайту, "
+                "впишіть ключ для цієї моделі в поле «ключ» або назвіть key_env інакше.")
     try:
         models_hub.upsert(MODELS_FILE, entry)
     except ValueError as e:
@@ -593,7 +703,7 @@ def save_upload(name: str, data: str) -> str:
 
 
 PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Данте</title><style>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="dante-token" content="__DANTE_TOKEN__"><title>Данте</title><style>
 :root{--bg:#f3f3f3;--card:#fff;--ink:#1b1b1b;--sub:#5b5b5b;--accent:#0067c0;--line:#e5e5e5;--me:#d8ecff;--ok:#0f7b0f;--warn:#b10e1c}
 @media(prefers-color-scheme:dark){:root{--bg:#1f1f1f;--card:#2b2b2b;--ink:#f3f3f3;--sub:#b5b5b5;--accent:#4cc2ff;--line:#3a3a3a;--me:#1f3a52;--ok:#6ccb5f;--warn:#ff99a4}}
 *{box-sizing:border-box}body{margin:0;font-family:'Segoe UI Variable','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
@@ -647,6 +757,8 @@ a{color:var(--accent)}
   <div class="card full"><h3>🔧 Квитки Майстра</h3><pre id="tickets">…</pre></div>
   <div class="card full"><h3>🌅 Ранковий промінь</h3><div class="md" id="beam">…</div></div>
 </div></div><script>
+(()=>{const tk=document.querySelector('meta[name="dante-token"]').content;const f0=window.fetch.bind(window);
+window.fetch=(u,o={})=>{o=Object.assign({},o);o.headers=Object.assign({},o.headers||{},{'X-Dante-Token':tk});return f0(u,o);};})();
 const chat=document.getElementById('chat'),inp=document.getElementById('in'),drop=document.getElementById('drop'),file=document.getElementById('file');
 function add(t,w){const d=document.createElement('div');d.className='msg '+(w||'d');d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
 async function send(){const m=inp.value.trim();if(!m)return;const saved=inp.value;inp.value='';add(m,'me');const x=add('Керманич думає…','d');
@@ -705,6 +817,11 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        # EN: no framing by other sites, no token in Referer / UA: без вбудовування чужими сайтами, токен не в Referer
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -714,11 +831,22 @@ class H(BaseHTTPRequestHandler):
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+    def _guard(self, method: str) -> bool:
+        """EN: True if allowed; otherwise answer 403 and return False. / UA: True — можна; інакше 403."""
+        port = self.server.server_address[1]
+        ok, why = request_allowed(method, self.path, self.headers, _TOKEN["v"] or load_or_make_token(), port)
+        if not ok:
+            self._send(403, f"forbidden: {why}".encode("utf-8"), "text/plain; charset=utf-8")
+        return ok
+
     def do_GET(self):
+        if not self._guard("GET"):
+            return
         if self.path.startswith("/api/pisar/"):
             return self._pisar_get()
         if self.path in ("/", "/index.html"):
-            self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            tk = _TOKEN["v"] or load_or_make_token()
+            self._send(200, PAGE.replace("__DANTE_TOKEN__", tk).encode("utf-8"), "text/html; charset=utf-8")
         elif self.path == "/api/status":
             self._json(status_data())
         elif self.path == "/api/reports":
@@ -761,7 +889,19 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             n = int(self.headers.get("Content-Length", 0))
-            data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except (TypeError, ValueError):
+            n = 0
+        if n > MAX_UPLOAD * 2:   # EN: base64 of 12 MB + JSON / UA: base64 від 12 МБ + JSON
+            self.close_connection = True
+            return self._send(413, b"too large", "text/plain")
+        try:   # EN: read the body first, even for a 403 (Windows resets unread sockets) / UA: спершу дочитати тіло
+            raw = self.rfile.read(n) if n > 0 else b""
+        except Exception:
+            raw = b""
+        if not self._guard("POST"):
+            return
+        try:
+            data = json.loads(raw.decode("utf-8") or "{}")
         except Exception:
             data = {}
         if self.path == "/api/ask":
@@ -856,6 +996,7 @@ def main() -> int:
             continue
     if srv is None:
         return 1  # EN: no free port in range / UA: немає вільного порту
+    _TOKEN["v"] = load_or_make_token()
     try:
         (OUTBOX).mkdir(parents=True, exist_ok=True)
         (OUTBOX / "web-port.txt").write_text(str(chosen), encoding="ascii")

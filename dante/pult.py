@@ -446,8 +446,9 @@ def main(argv: list[str] | None = None) -> int:
         say("resume failed / повтор не вдався:", type(e).__name__, e)
     try:  # phone panel starts with the pult; failure only logged / панель стартує з пультом; збій лише в журнал
         from dante import panel
-        _srv, _thr, _tok = panel.start(base)
-        say(f"DANTE panel: http://<this-PC>:{_srv.server_address[1]}/?t=<see panel-token.txt> / панель для телефона запущена")
+        # EN: private address only (Tailscale / panel-host.txt), never the whole Wi-Fi by default (audit 18.12)
+        # UA: лише приватна адреса (Tailscale / panel-host.txt), не вся Wi-Fi за замовчуванням (аудит 18.12)
+        panel.start(base, say=say)
     except Exception as e:
         say("panel not started / панель не запущена:", type(e).__name__, e)
     sched = Scheduler(inbox, outbox, base, max_parallel=max(1, args.parallel), max_temp=args.max_temp, say=say)
