@@ -1,0 +1,1050 @@
+From 61c6ba2d1f6bcc981e9cda64f3f45bb5bd7d5440 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 19 Dec 2026 02:28:43 +0000
+Subject: [PATCH] =?UTF-8?q?DANTE=20security:=20web=20dashboard=20token+ori?=
+ =?UTF-8?q?gin,=20phone=20panel=20on=20private=20addresses=20/=20=D0=91?=
+ =?UTF-8?q?=D0=B5=D0=B7=D0=BF=D0=B5=D0=BA=D0=B0:=20=D1=82=D0=BE=D0=BA?=
+ =?UTF-8?q?=D0=B5=D0=BD=20=D1=96=20=D0=B4=D0=B6=D0=B5=D1=80=D0=B5=D0=BB?=
+ =?UTF-8?q?=D0=BE=20=D0=B4=D0=BB=D1=8F=20=D0=B2=D0=B5=D0=B1-=D0=BF=D0=B0?=
+ =?UTF-8?q?=D0=BD=D0=B5=D0=BB=D1=96,=20=D0=BF=D0=B0=D0=BD=D0=B5=D0=BB?=
+ =?UTF-8?q?=D1=8C=20=D1=82=D0=B5=D0=BB=D0=B5=D1=84=D0=BE=D0=BD=D0=B0=20?=
+ =?UTF-8?q?=D0=BB=D0=B8=D1=88=D0=B5=20=D0=BD=D0=B0=20=D0=BF=D1=80=D0=B8?=
+ =?UTF-8?q?=D0=B2=D0=B0=D1=82=D0=BD=D0=B8=D1=85=20=D0=B0=D0=B4=D1=80=D0=B5?=
+ =?UTF-8?q?=D1=81=D0=B0=D1=85?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Audit 18.12: webform.py accepted POSTs from any website (CSRF; a hidden form could add a model
+with key_env=GROQ_API_KEY and an attacker base_url, leaking the key on model check), and the
+phone panel listened on 0.0.0.0 and answered anyone with the token.
+
+- webform: Host check, Origin check, X-Dante-Token (C:\DANTE\web-token.txt) for POST and /api/pisar/*;
+  token embedded in the page; anti-framing headers; existing key never reused for a new host.
+- Pisar extension 0.1.6 sends the token; old one still works via chrome-extension Origin on /api/pisar/*.
+- testers.py sends the token.
+- panel: start(host=None) listens on this PC's home Wi-Fi/LAN addresses and Tailscale (never public),
+  refuses callers outside private networks (403 even with token), watcher adds new addresses;
+  panel-host.txt / DANTE_PANEL_HOST: address list or wifi / tailscale / local.
+- tests: tests/test_web_security.py (17), tests/test_panel_host.py (12).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md                           |   7 +
+ dante/panel.py                      | 220 +++++++++++++++++++++++++++-
+ dante/pult.py                       |   5 +-
+ dante/testers.py                    |   8 +-
+ dante/webform.py                    | 151 ++++++++++++++++++-
+ tests/test_panel_host.py            | 154 +++++++++++++++++++
+ tests/test_web_security.py          | 196 +++++++++++++++++++++++++
+ tools/pisar-extension/background.js |  36 ++++-
+ tools/pisar-extension/manifest.json |   2 +-
+ 9 files changed, 761 insertions(+), 18 deletions(-)
+ create mode 100644 tests/test_panel_host.py
+ create mode 100644 tests/test_web_security.py
+
+diff --git a/README.md b/README.md
+index 1710372..8aa9aab 100644
+--- a/README.md
++++ b/README.md
+@@ -74,6 +74,13 @@ Autodesk-програм немає (DXF через ezdxf); Радист, Arduino
+ - Секрет-скан перед кожним пушем; ключі ніколи не публікуються.
+ - Камера й мікрофон — лише з явною згодою (`confirm=True`). Віддалений доступ — лише Tailscale + токен.
+ - Платні моделі вимкнені; вмикає лише автор.
++- Веб-панель (`http://127.0.0.1:48100`) приймає команди лише від самої себе: перевірка Host і Origin,
++  токен `C:\DANTE\web-token.txt` у кожному POST і `/api/pisar/*` (сторінка й «Писар» 0.1.6 беруть його самі).
++  Наявний ключ (напр. `GROQ_API_KEY`) з вебу не йде на нову адресу. / Web dashboard: own origin + token only.
++- Панель для телефона (порт 47950) слухає лише приватні адреси ПК: домашню Wi-Fi (192.168.x / 10.x /
++  172.16–31.x) і Tailscale (100.64.0.0/10), ніколи публічну. Абонентам з інтернету — 403 навіть з токеном.
++  Обмежити: `C:\DANTE\panel-host.txt` = `tailscale`, `wifi`, `local` або адреси через кому. Адреси — у
++  `outbox\pult.log`; посилання: `http://<адреса>:47950/?t=<C:\DANTE\panel-token.txt>`. / Phone panel: LAN + Tailscale only.
+ 
+ ## 6. Скільки працює Данте (оцінка) / How much work DANTE does (estimate)
+ Оцінка від 16.12.2026 за логами робочого ПК; приблизна, формула нижче. / Rough estimate, formula below.
+diff --git a/dante/panel.py b/dante/panel.py
+index f4eddd2..0862f1c 100644
+--- a/dante/panel.py
++++ b/dante/panel.py
+@@ -272,6 +272,10 @@ def make_handler(base: Path, token: str, project: str):
+             # Перевизначено, щоб не виводити нічого – ніколи не друкує токен.
+             return
+ 
++        def _client_ok(self) -> bool:
++            """Only LAN / Tailscale / this PC. / Лише Wi-Fi-мережа, Tailscale, цей ПК."""
++            return is_private_client(str(self.client_address[0]))
++
+         def _check_token(self) -> bool:
+             """Validate the 't' query parameter against the expected token."""
+             query = urllib.parse.urlparse(self.path).query
+@@ -282,6 +286,11 @@ def make_handler(base: Path, token: str, project: str):
+             return check_token(t_vals[0], token)
+ 
+         def do_GET(self):
++            if not self._client_ok():
++                self.send_response(HTTPStatus.FORBIDDEN)
++                self.send_header("Content-Length", "0")
++                self.end_headers()
++                return
+             if not self._check_token():
+                 self.send_response(HTTPStatus.UNAUTHORIZED)
+                 self.end_headers()
+@@ -299,6 +308,8 @@ def make_handler(base: Path, token: str, project: str):
+             self.send_response(HTTPStatus.OK)
+             self.send_header("Content-Type", "text/html; charset=utf-8")
+             self.send_header("Content-Length", str(len(encoded)))
++            self.send_header("Referrer-Policy", "no-referrer")   # EN: token never leaks in Referer / UA: токен не в Referer
++            self.send_header("X-Frame-Options", "DENY")
+             self.end_headers()
+             self.wfile.write(encoded)
+ 
+@@ -327,6 +338,9 @@ def make_handler(base: Path, token: str, project: str):
+             except Exception:
+                 body = b""
+ 
++            if not self._client_ok():
++                self._send_zero_length_response(HTTPStatus.FORBIDDEN)
++                return
+             if not self._check_token():
+                 self._send_zero_length_response(HTTPStatus.UNAUTHORIZED)
+                 return
+@@ -394,14 +408,212 @@ def load_or_make_token(base: Path) -> str:
+     return t
+ 
+ 
+-def start(base: Path, port: int = 47950, project: Optional[str] = None, host: str = "0.0.0.0"):
+-    """Start the panel in a daemon thread. Returns (server, thread, token).
+-    Запустити панель у фоновому потоці. Повертає (server, thread, token)."""
++# ----------------------------------------------------------------------
++# Listening addresses (audit 18.12, home Wi-Fi 19.12) / Адреси прослуховування (аудит 18.12, домашня Wi-Fi 19.12)
++# ----------------------------------------------------------------------
++# EN: before 19.12 the panel listened on 0.0.0.0 and answered ANY caller that had the token, including a
++#     router port-forward from the internet. Now:
++#       - it listens only on this PC's PRIVATE addresses: home Wi-Fi/LAN (192.168.x, 10.x, 172.16-31.x) and
++#         Tailscale (100.64.0.0/10); never on a public address;
++#       - it answers only callers from private networks (LAN, Tailscale, this PC); a caller from the internet
++#         gets 403 even with the token (protects against a router port-forward or 0.0.0.0 set by hand);
++#       - the token is still required for everything;
++#       - a watcher adds listeners when Wi-Fi gets a new address or Tailscale comes up later than the pult.
++#     base/panel-host.txt or env DANTE_PANEL_HOST overrides the choice: a comma list of addresses, or the words
++#     "wifi" (LAN only), "tailscale" (Tailscale only), "local" (this PC only).
++# UA: до 19.12 панель слухала 0.0.0.0 і відповідала БУДЬ-КОМУ з токеном, навіть через проброс порту на роутері
++#     з інтернету. Тепер:
++#       - слухає лише ПРИВАТНІ адреси цього ПК: домашню Wi-Fi/мережу (192.168.x, 10.x, 172.16-31.x) і Tailscale
++#         (100.64.0.0/10); ніколи не публічну адресу;
++#       - відповідає лише абонентам із приватних мереж (Wi-Fi, Tailscale, цей ПК); з інтернету — 403 навіть
++#         з токеном (захист від пробросу порту на роутері або вписаного вручну 0.0.0.0);
++#       - токен, як і раніше, потрібен на все;
++#       - сторож додає слухачів, коли Wi-Fi отримує нову адресу або Tailscale піднімається пізніше за пульт.
++#     base/panel-host.txt або змінна DANTE_PANEL_HOST перекриває вибір: адреси через кому або слова
++#     «wifi» (лише домашня мережа), «tailscale» (лише Tailscale), «local» (лише цей ПК).
++HOST_FILE_NAME = "panel-host.txt"
++HOST_ENV = "DANTE_PANEL_HOST"
++_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
++_CLIENT_NETS = _LAN_NETS + ("100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
++                            "::1/128", "fc00::/7", "fe80::/10", "fd7a:115c:a1e0::/48")
++
++
++def _in(ip: str, nets) -> bool:
++    import ipaddress
++    try:
++        a = ipaddress.ip_address(ip.split("%", 1)[0])
++    except ValueError:
++        return False
++    if getattr(a, "ipv4_mapped", None):
++        a = a.ipv4_mapped
++    return any(a in ipaddress.ip_network(n) for n in nets if ipaddress.ip_network(n).version == a.version)
++
++
++def is_tailscale_ip(ip: str) -> bool:
++    """True for 100.64.0.0/10 (Tailscale CGNAT range). / True для діапазону Tailscale 100.64.0.0/10."""
++    return _in(ip, ("100.64.0.0/10",))
++
++
++def is_lan_ip(ip: str) -> bool:
++    """True for home/office private IPv4 (192.168.x, 10.x, 172.16-31.x). / True для приватних IPv4 Wi-Fi/мережі."""
++    return _in(ip, _LAN_NETS)
++
++
++def is_private_client(ip: str) -> bool:
++    """EN: may this caller use the panel? LAN, Tailscale, this PC (IPv4/IPv6). Public internet: no.
++    UA: чи може цей абонент користуватись панеллю? Wi-Fi/мережа, Tailscale, цей ПК. Публічний інтернет: ні."""
++    return _in(ip, _CLIENT_NETS)
++
++
++def _local_ipv4() -> List[str]:
++    """EN: this PC's IPv4 addresses (UDP connect sends no packets). / UA: IPv4-адреси ПК (UDP connect нічого не шле)."""
++    import socket
++    found: List[str] = []
++    try:
++        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
++            found.append(info[4][0])
++    except OSError:
++        pass
++    # EN: default route (usually Wi-Fi) and the route to Tailscale's MagicDNS address
++    # UA: основний маршрут (зазвичай Wi-Fi) і маршрут до адреси MagicDNS Tailscale
++    for probe in ("192.0.2.1", "100.100.100.100"):
++        try:
++            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
++                so.connect((probe, 53))
++                found.append(so.getsockname()[0])
++        except OSError:
++            pass
++    out: List[str] = []
++    for ip in found:
++        if ip not in out:
++            out.append(ip)
++    return out
++
++
++def find_tailscale_ip(addresses: Optional[List[str]] = None) -> Optional[str]:
++    """First Tailscale address of this PC or None. / Перша адреса Tailscale цього ПК або None."""
++    for ip in (addresses if addresses is not None else _local_ipv4()):
++        if is_tailscale_ip(ip):
++            return ip
++    return None
++
++
++def choose_hosts(base: Path, env: Optional[Dict[str, str]] = None,
++                 addresses: Optional[List[str]] = None) -> tuple:
++    """Return (hosts, why). Default: Tailscale + home Wi-Fi addresses, else 127.0.0.1.
++    Повертає (адреси, чому). За замовчуванням: Tailscale + адреси домашньої Wi-Fi, інакше 127.0.0.1."""
++    import os
++    env = os.environ if env is None else env
++    manual = (env.get(HOST_ENV) or "").strip()
++    if not manual:
++        try:
++            manual = (Path(base) / HOST_FILE_NAME).read_text(encoding="utf-8").strip()
++        except OSError:
++            manual = ""
++    addrs = addresses if addresses is not None else _local_ipv4()
++    ts = [a for a in addrs if is_tailscale_ip(a)][:1]
++    lan = [a for a in addrs if is_lan_ip(a)]
++    word = manual.lower()
++    if word == "local":
++        return ["127.0.0.1"], "local only / лише цей ПК (panel-host.txt)"
++    if word == "tailscale":
++        return (ts or ["127.0.0.1"]), "Tailscale only / лише Tailscale (panel-host.txt)"
++    if word == "wifi":
++        return (lan or ["127.0.0.1"]), "home Wi-Fi only / лише домашня мережа (panel-host.txt)"
++    if manual:
++        hosts = [h.strip() for h in manual.replace(";", ",").split(",") if h.strip()]
++        return hosts, "set by author / задано автором"
++    hosts = ts + lan
++    if hosts:
++        why = " + ".join(x for x, ok in (("Tailscale", ts), ("Wi-Fi", lan)) if ok)
++        return hosts, why
++    return ["127.0.0.1"], ("no Wi-Fi or Tailscale address yet: panel only on this PC for now / "
++                           "ще немає адреси Wi-Fi чи Tailscale: панель поки лише на цьому ПК")
++
++
++def choose_host(base: Path, env: Optional[Dict[str, str]] = None,
++                addresses: Optional[List[str]] = None) -> tuple:
++    """First of choose_hosts() (kept for callers that want one). / Перша з choose_hosts()."""
++    hosts, why = choose_hosts(base, env, addresses)
++    return hosts[0], why
++
++
++def _serve(base: Path, port: int, project: Optional[str], host: str):
+     import threading
+     from http.server import ThreadingHTTPServer
+-    base = Path(base)
+     token = load_or_make_token(base)
+     server = ThreadingHTTPServer((host, port), make_handler(base, token, project or str(base / "dante")))
+     thread = threading.Thread(target=server.serve_forever, daemon=True)
+     thread.start()
+     return server, thread, token
++
++
++def start(base: Path, port: int = 47950, project: Optional[str] = None, host: Optional[str] = None,
++          say=None, wait_s: Optional[float] = None, step_s: float = 60):
++    """Start the panel in daemon threads. Returns (server, thread, token) of the first listener.
++    EN: host given -> listen exactly there. host=None -> every address of choose_hosts(base); an address that
++        cannot be bound is skipped; nothing bound -> 127.0.0.1. A watcher then checks every step_s seconds
++        (for wait_s seconds, None = while the pult runs) and adds listeners for new Wi-Fi/Tailscale addresses.
++    UA: host задано -> слухати саме там. host=None -> усі адреси choose_hosts(base); адресу, яку не вдалося
++        зайняти, пропускаємо; нічого не вдалося -> 127.0.0.1. Далі сторож кожні step_s секунд (wait_s секунд,
++        None = поки працює пульт) додає слухачів для нових адрес Wi-Fi/Tailscale."""
++    import threading
++    import time
++    base = Path(base)
++    if host:
++        return _serve(base, port, project, host)
++    say = say or (lambda *a: None)
++    hosts, why = choose_hosts(base)
++    started: Dict[str, Any] = {}
++    first = None
++    for h in hosts:
++        try:
++            res = _serve(base, port if first is None else first[0].server_address[1], project, h)
++        except OSError as e:
++            say(f"panel: cannot listen on {h} ({e}) / панель: адреса {h} недоступна")
++            continue
++        started[h] = res
++        first = first or res
++    if first is None:
++        first = _serve(base, port, project, "127.0.0.1")
++        started["127.0.0.1"] = first
++        why = "fallback / запасна"
++    real_port = first[0].server_address[1]
++    for h in started:
++        say(f"DANTE panel: http://{h}:{real_port}/?t=<see panel-token.txt> ({why}) / панель для телефона запущена")
++    if any(h in ("0.0.0.0", "::") for h in started):
++        say("NOTE: panel on all addresses (panel-host.txt); internet callers are still refused / "
++            "панель на всіх адресах; абоненти з інтернету все одно відхиляються")
++
++    def manual_set() -> bool:
++        import os
++        if (os.environ.get(HOST_ENV) or "").strip():
++            return True
++        try:
++            return bool((base / HOST_FILE_NAME).read_text(encoding="utf-8").strip())
++        except OSError:
++            return False
++
++    def watch():
++        end = None if wait_s is None else time.monotonic() + wait_s
++        while end is None or time.monotonic() < end:
++            time.sleep(step_s)
++            try:
++                want, _w = choose_hosts(base)
++            except Exception:
++                continue
++            for h in want:
++                if h in started or h == "127.0.0.1":
++                    continue
++                if manual_set() and not (is_lan_ip(h) or is_tailscale_ip(h)):
++                    continue
++                try:
++                    started[h] = _serve(base, real_port, project, h)
++                    say(f"DANTE panel: new address http://{h}:{real_port}/?t=<see panel-token.txt> / "
++                        "нова адреса для телефона")
++                except OSError as e:
++                    say(f"panel: cannot listen on {h} ({e}) / адреса {h} недоступна")
++                    started[h] = None   # EN: do not retry every minute / UA: не пробувати щохвилини
++
++    threading.Thread(target=watch, daemon=True).start()
++    return first
+diff --git a/dante/pult.py b/dante/pult.py
+index dd45a6d..e93cfb9 100644
+--- a/dante/pult.py
++++ b/dante/pult.py
+@@ -446,8 +446,9 @@ def main(argv: list[str] | None = None) -> int:
+         say("resume failed / повтор не вдався:", type(e).__name__, e)
+     try:  # phone panel starts with the pult; failure only logged / панель стартує з пультом; збій лише в журнал
+         from dante import panel
+-        _srv, _thr, _tok = panel.start(base)
+-        say(f"DANTE panel: http://<this-PC>:{_srv.server_address[1]}/?t=<see panel-token.txt> / панель для телефона запущена")
++        # EN: private address only (Tailscale / panel-host.txt), never the whole Wi-Fi by default (audit 18.12)
++        # UA: лише приватна адреса (Tailscale / panel-host.txt), не вся Wi-Fi за замовчуванням (аудит 18.12)
++        panel.start(base, say=say)
+     except Exception as e:
+         say("panel not started / панель не запущена:", type(e).__name__, e)
+     sched = Scheduler(inbox, outbox, base, max_parallel=max(1, args.parallel), max_temp=args.max_temp, say=say)
+diff --git a/dante/testers.py b/dante/testers.py
+index a7e7629..b61ac18 100644
+--- a/dante/testers.py
++++ b/dante/testers.py
+@@ -120,7 +120,13 @@ def _http_get(url: str, timeout: int = 10):
+ 
+ def _http_post(url: str, obj: dict, timeout: int = 60):
+     body = json.dumps(obj).encode("utf-8")
+-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
++    # EN: the dashboard accepts POST only with its token (19.12) / UA: дашборд приймає POST лише з токеном (19.12)
++    tk = ""
++    try:
++        tk = (D / "web-token.txt").read_text(encoding="utf-8").strip()
++    except OSError:
++        pass
++    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "X-Dante-Token": tk})
+     with urllib.request.urlopen(req, timeout=timeout) as r:
+         return r.status, r.read().decode("utf-8", "replace")
+ 
+diff --git a/dante/webform.py b/dante/webform.py
+index b3eb4c7..ad85dc8 100644
+--- a/dante/webform.py
++++ b/dante/webform.py
+@@ -2,10 +2,10 @@
+ webform.py — DANTE's single friendly web dashboard (Win11): chat + status + reports + file drop.
+ webform.py — єдиний дружній веб-дашборд Данте (Win11): чат + стан + звіти + закидання файлів.
+ 
+-EN: ONE local page (127.0.0.1, no token). Talk to Kermanych, see live status, Master tickets,
++EN: ONE local page (127.0.0.1, token in C:\\DANTE\\web-token.txt, own origin only). Talk to Kermanych, see live status, Master tickets,
+     Publicist, Commandant, Release, training, "what we need from you", and DROP A FILE: images are
+     described by the vision model (reader-with-eyes), text files show their first lines.
+-UA: ОДНА локальна сторінка (127.0.0.1, без токена). Розмова з Керманичем, стан, квитки Майстра,
++UA: ОДНА локальна сторінка (127.0.0.1, токен у C:\\DANTE\\web-token.txt, лише власне джерело). Розмова з Керманичем, стан, квитки Майстра,
+     Публіцист, Комендант, Реліз, навчання, «що від тебе треба», і ЗАКИДАННЯ ФАЙЛУ: зображення
+     описує модель зору (читач-з-очима), текстові — показують перші рядки.
+ 
+@@ -32,6 +32,86 @@ UPLOAD_DIR = INBOX / "files"
+ REPO_URL = "https://github.com/yuschenko-mehan/dante-public"
+ MAX_UPLOAD = 12 * 1024 * 1024
+ 
++# ---------------------------------------------------------------- request guard (audit 18.12)
++# EN: before 19.12 ANY website open in the author's browser could POST here (no token, no Origin check):
++#     a hidden form could add a "model" with base_url of the attacker and key_env=GROQ_API_KEY, and the
++#     model check then sent the Groq key there. Now: (1) Host must be 127.0.0.1/localhost (DNS rebinding),
++#     (2) a browser Origin must be this page (or the «Писар» extension on /api/pisar/*),
++#     (3) every POST and every /api/pisar/* call needs the token from C:\DANTE\web-token.txt
++#     (the page itself gets it in <meta name="dante-token">; other sites cannot read the page).
++# UA: до 19.12 БУДЬ-ЯКИЙ сайт у браузері автора міг слати сюди POST (без токена й перевірки джерела):
++#     прихована форма могла додати «модель» з адресою зловмисника і key_env=GROQ_API_KEY, а перевірка
++#     моделі відсилала туди ключ Groq. Тепер: (1) Host лише 127.0.0.1/localhost (захист від DNS rebinding),
++#     (2) Origin браузера — лише ця сторінка (або розширення «Писар» на /api/pisar/*),
++#     (3) кожен POST і кожен /api/pisar/* — з токеном з C:\DANTE\web-token.txt
++#     (сторінка отримує його в <meta name="dante-token">; чужі сайти прочитати сторінку не можуть).
++TOKEN_FILE = D / "web-token.txt"
++TOKEN_HEADER = "X-Dante-Token"
++_TOKEN = {"v": ""}
++
++
++def load_or_make_token(path: Path | None = None) -> str:
++    """EN: read the web token (>= 24 chars) or make and save a new one. / UA: прочитати токен або створити."""
++    import secrets
++    path = Path(path) if path else TOKEN_FILE
++    try:
++        t = path.read_text(encoding="utf-8").strip()
++        if len(t) >= 24:
++            return t
++    except OSError:
++        pass
++    t = secrets.token_urlsafe(32)
++    try:
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(t + "\n", encoding="utf-8")
++    except OSError:
++        pass  # EN: token still works for this run / UA: токен працює хоча б у цьому запуску
++    return t
++
++
++def read_token(path: Path | None = None) -> str:
++    """EN: for local tools (testers): the saved token or "". / UA: для локальних інструментів: токен або ""."""
++    try:
++        return (Path(path) if path else TOKEN_FILE).read_text(encoding="utf-8").strip()
++    except OSError:
++        return ""
++
++
++def _own_origins(port: int) -> set[str]:
++    return {f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}"}
++
++
++def request_allowed(method: str, path: str, headers, token: str, port: int) -> tuple[bool, str]:
++    """EN: decide if a request may run. Returns (ok, reason). Pure: easy to test.
++    UA: вирішити, чи можна виконати запит. Повертає (так/ні, причина). Без побічних дій — легко тестувати."""
++    import hmac
++    get = (lambda k: (headers.get(k) or "").strip())
++    host = get("Host").lower()
++    own_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
++    if host not in own_hosts:
++        return False, "bad host"
++    route = path.split("?", 1)[0]
++    pisar = route.startswith("/api/pisar/")
++    origin = get("Origin")
++    extension = origin.startswith("chrome-extension://")
++    if origin and origin not in _own_origins(port) and not (extension and pisar):
++        return False, "foreign origin"
++    given = get(TOKEN_HEADER)
++    good = bool(token) and bool(given) and hmac.compare_digest(given.encode(), token.encode())
++    if good:
++        return True, "token"
++    if method == "GET" and not pisar:
++        # EN: read-only pages and status: other sites cannot read the answer (no CORS, Host checked).
++        # UA: лише читання: чужі сайти відповідь не прочитають (без CORS, Host перевірено).
++        return True, "read-only"
++    if pisar and extension:
++        # EN: old «Писар» (before 0.1.6) sends no token; a browser never lets a website fake this Origin.
++        # UA: старий «Писар» (до 0.1.6) без токена; сайт не може підробити такий Origin у браузері.
++        return True, "pisar extension"
++    return False, "no token"
++
++
++
+ 
+ def _read(p: Path, limit: int = 4000) -> str:
+     try:
+@@ -388,6 +468,31 @@ def check_models(only: str = "") -> str:
+     return "Перевіряю " + (only or "усі безкоштовні моделі") + " — результат з'явиться в таблиці."
+ 
+ 
++def _host(url: str) -> str:
++    from urllib.parse import urlparse
++    try:
++        return (urlparse(url).hostname or "").lower()
++    except ValueError:
++        return ""
++
++
++def key_host_ok(key_env: str, base_url: str, providers=None) -> bool:
++    """EN: may a model at base_url use the EXISTING key key_env? Only if a known provider already sends
++       that key to the same host (or nobody uses that key name yet).
++    UA: чи може модель на base_url брати НАЯВНИЙ ключ key_env? Лише якщо відомий постачальник уже шле
++       цей ключ на ту саму адресу (або цим іменем ключа ще ніхто не користується)."""
++    if providers is None:
++        try:
++            from dante.config import load_settings
++            providers = load_settings().providers
++        except Exception:
++            return False   # EN: unsure -> refuse / UA: не впевнені -> ні
++    hosts = {_host(getattr(p, "base_url", "")) for p in providers if getattr(p, "api_key_env", "") == key_env}
++    if not hosts:
++        return True
++    return _host(base_url) in hosts
++
++
+ def add_model(d: dict) -> str:
+     from dante import models_hub
+     from dante.config import KEYS_FILE, MODELS_FILE
+@@ -398,6 +503,11 @@ def add_model(d: dict) -> str:
+     entry = {"name": name, "base_url": str(d.get("base_url", "")).strip(), "model": str(d.get("model", "")).strip(),
+              "key_env": key_env if needs_key else "", "needs_key": needs_key, "paid": False,
+              "note": "додано з веб-панелі"}
++    if needs_key and not key and not key_host_ok(key_env, entry["base_url"]):
++        # EN: an existing key (e.g. GROQ_API_KEY) is never sent to a NEW host from the web: type the key itself.
++        # UA: наявний ключ (напр. GROQ_API_KEY) з вебу ніколи не йде на НОВУ адресу: введіть сам ключ.
++        return (f"Не додано: ключ {key_env} уже належить іншій адресі. Щоб не віддати його чужому сайту, "
++                "впишіть ключ для цієї моделі в поле «ключ» або назвіть key_env інакше.")
+     try:
+         models_hub.upsert(MODELS_FILE, entry)
+     except ValueError as e:
+@@ -593,7 +703,7 @@ def save_upload(name: str, data: str) -> str:
+ 
+ 
+ PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
+-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Данте</title><style>
++<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="dante-token" content="__DANTE_TOKEN__"><title>Данте</title><style>
+ :root{--bg:#f3f3f3;--card:#fff;--ink:#1b1b1b;--sub:#5b5b5b;--accent:#0067c0;--line:#e5e5e5;--me:#d8ecff;--ok:#0f7b0f;--warn:#b10e1c}
+ @media(prefers-color-scheme:dark){:root{--bg:#1f1f1f;--card:#2b2b2b;--ink:#f3f3f3;--sub:#b5b5b5;--accent:#4cc2ff;--line:#3a3a3a;--me:#1f3a52;--ok:#6ccb5f;--warn:#ff99a4}}
+ *{box-sizing:border-box}body{margin:0;font-family:'Segoe UI Variable','Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+@@ -647,6 +757,8 @@ a{color:var(--accent)}
+   <div class="card full"><h3>🔧 Квитки Майстра</h3><pre id="tickets">…</pre></div>
+   <div class="card full"><h3>🌅 Ранковий промінь</h3><div class="md" id="beam">…</div></div>
+ </div></div><script>
++(()=>{const tk=document.querySelector('meta[name="dante-token"]').content;const f0=window.fetch.bind(window);
++window.fetch=(u,o={})=>{o=Object.assign({},o);o.headers=Object.assign({},o.headers||{},{'X-Dante-Token':tk});return f0(u,o);};})();
+ const chat=document.getElementById('chat'),inp=document.getElementById('in'),drop=document.getElementById('drop'),file=document.getElementById('file');
+ function add(t,w){const d=document.createElement('div');d.className='msg '+(w||'d');d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
+ async function send(){const m=inp.value.trim();if(!m)return;const saved=inp.value;inp.value='';add(m,'me');const x=add('Керманич думає…','d');
+@@ -705,6 +817,11 @@ class H(BaseHTTPRequestHandler):
+         self.send_response(code)
+         self.send_header("Content-Type", ctype)
+         self.send_header("Content-Length", str(len(body)))
++        # EN: no framing by other sites, no token in Referer / UA: без вбудовування чужими сайтами, токен не в Referer
++        self.send_header("X-Frame-Options", "DENY")
++        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
++        self.send_header("Referrer-Policy", "no-referrer")
++        self.send_header("X-Content-Type-Options", "nosniff")
+         self.end_headers()
+         try:
+             self.wfile.write(body)
+@@ -714,11 +831,22 @@ class H(BaseHTTPRequestHandler):
+     def _json(self, obj, code=200):
+         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+ 
++    def _guard(self, method: str) -> bool:
++        """EN: True if allowed; otherwise answer 403 and return False. / UA: True — можна; інакше 403."""
++        port = self.server.server_address[1]
++        ok, why = request_allowed(method, self.path, self.headers, _TOKEN["v"] or load_or_make_token(), port)
++        if not ok:
++            self._send(403, f"forbidden: {why}".encode("utf-8"), "text/plain; charset=utf-8")
++        return ok
++
+     def do_GET(self):
++        if not self._guard("GET"):
++            return
+         if self.path.startswith("/api/pisar/"):
+             return self._pisar_get()
+         if self.path in ("/", "/index.html"):
+-            self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
++            tk = _TOKEN["v"] or load_or_make_token()
++            self._send(200, PAGE.replace("__DANTE_TOKEN__", tk).encode("utf-8"), "text/html; charset=utf-8")
+         elif self.path == "/api/status":
+             self._json(status_data())
+         elif self.path == "/api/reports":
+@@ -761,7 +889,19 @@ class H(BaseHTTPRequestHandler):
+     def do_POST(self):
+         try:
+             n = int(self.headers.get("Content-Length", 0))
+-            data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
++        except (TypeError, ValueError):
++            n = 0
++        if n > MAX_UPLOAD * 2:   # EN: base64 of 12 MB + JSON / UA: base64 від 12 МБ + JSON
++            self.close_connection = True
++            return self._send(413, b"too large", "text/plain")
++        try:   # EN: read the body first, even for a 403 (Windows resets unread sockets) / UA: спершу дочитати тіло
++            raw = self.rfile.read(n) if n > 0 else b""
++        except Exception:
++            raw = b""
++        if not self._guard("POST"):
++            return
++        try:
++            data = json.loads(raw.decode("utf-8") or "{}")
+         except Exception:
+             data = {}
+         if self.path == "/api/ask":
+@@ -856,6 +996,7 @@ def main() -> int:
+             continue
+     if srv is None:
+         return 1  # EN: no free port in range / UA: немає вільного порту
++    _TOKEN["v"] = load_or_make_token()
+     try:
+         (OUTBOX).mkdir(parents=True, exist_ok=True)
+         (OUTBOX / "web-port.txt").write_text(str(chosen), encoding="ascii")
+diff --git a/tests/test_panel_host.py b/tests/test_panel_host.py
+new file mode 100644
+index 0000000..0c38c75
+--- /dev/null
++++ b/tests/test_panel_host.py
+@@ -0,0 +1,154 @@
++"""Spec (Claude, 19.12.2026, audit 18.12 + author's wish: home Wi-Fi must work too).
++The phone panel (dante/panel.py) never listens on a public address and never answers the internet.
++Rules: start(base) with no host -> choose_hosts(base):
++  1) env DANTE_PANEL_HOST or base/panel-host.txt: comma list, or "wifi" / "tailscale" / "local";
++  2) else this PC's Tailscale address (100.64.0.0/10) AND its home Wi-Fi/LAN addresses (192.168/10/172.16-31);
++  3) else 127.0.0.1; a watcher adds listeners for addresses that appear later (Wi-Fi reconnect, late Tailscale);
++  an address that cannot be bound is skipped; callers from outside private networks get 403 even with the token.
++Специфікація: панель для телефона слухає Tailscale і домашню Wi-Fi, ніколи публічну адресу; абоненти з інтернету
++отримують 403 навіть з токеном."""
++import inspect
++import tempfile
++import time
++import unittest
++import urllib.error
++import urllib.request
++from pathlib import Path
++from unittest import mock
++
++from dante import panel as P
++from tests.test_panel import setup_base
++
++
++class HostChoiceTest(unittest.TestCase):
++    def test_tailscale_range(self):
++        self.assertTrue(P.is_tailscale_ip("100.64.0.1"))
++        self.assertTrue(P.is_tailscale_ip("100.101.102.103"))
++        self.assertTrue(P.is_tailscale_ip("100.127.255.254"))
++        for ip in ("100.63.255.255", "100.128.0.1", "192.168.1.5", "0.0.0.0", "nonsense", ""):
++            self.assertFalse(P.is_tailscale_ip(ip), ip)
++
++    def test_find_tailscale(self):
++        self.assertEqual(P.find_tailscale_ip(["192.168.1.5", "100.88.1.2"]), "100.88.1.2")
++        self.assertIsNone(P.find_tailscale_ip(["192.168.1.5", "10.0.0.3"]))
++
++    def test_lan_and_client_ranges(self):
++        for ip in ("192.168.1.5", "10.0.0.7", "172.16.4.1", "172.31.255.1"):
++            self.assertTrue(P.is_lan_ip(ip), ip)
++        for ip in ("172.32.0.1", "100.88.1.2", "8.8.8.8", "127.0.0.1"):
++            self.assertFalse(P.is_lan_ip(ip), ip)
++        for ip in ("192.168.1.5", "100.88.1.2", "127.0.0.1", "::1", "::ffff:192.168.1.3", "fe80::1%12",
++                   "fd7a:115c:a1e0::1"):
++            self.assertTrue(P.is_private_client(ip), ip)
++        for ip in ("8.8.8.8", "203.0.113.9", "2001:db8::1", "::ffff:8.8.8.8", "bad"):
++            self.assertFalse(P.is_private_client(ip), ip)
++
++    def test_default_is_tailscale_plus_wifi(self):
++        with tempfile.TemporaryDirectory() as t:
++            b = Path(t)
++            addrs = ["8.8.4.4", "192.168.1.5", "100.88.1.2", "127.0.0.1"]
++            self.assertEqual(P.choose_hosts(b, env={}, addresses=addrs)[0], ["100.88.1.2", "192.168.1.5"])
++            self.assertEqual(P.choose_hosts(b, env={}, addresses=["192.168.1.5"])[0], ["192.168.1.5"])
++            self.assertEqual(P.choose_hosts(b, env={}, addresses=["8.8.4.4"])[0], ["127.0.0.1"])
++            self.assertEqual(P.choose_host(b, env={}, addresses=addrs)[0], "100.88.1.2")
++
++    def test_author_override(self):
++        with tempfile.TemporaryDirectory() as t:
++            b = Path(t)
++            addrs = ["192.168.1.5", "100.88.1.2"]
++            for word, want in (("tailscale", ["100.88.1.2"]), ("wifi", ["192.168.1.5"]), ("local", ["127.0.0.1"])):
++                (b / P.HOST_FILE_NAME).write_text(word + "\n", encoding="utf-8")
++                self.assertEqual(P.choose_hosts(b, env={}, addresses=addrs)[0], want, word)
++            (b / P.HOST_FILE_NAME).write_text("100.70.0.9, 192.168.1.5\n", encoding="utf-8")
++            self.assertEqual(P.choose_hosts(b, env={}, addresses=addrs)[0], ["100.70.0.9", "192.168.1.5"])
++            self.assertEqual(P.choose_hosts(b, env={P.HOST_ENV: "100.71.0.1"}, addresses=addrs)[0], ["100.71.0.1"])
++
++    def test_default_is_never_whole_network(self):
++        self.assertIsNone(inspect.signature(P.start).parameters["host"].default)
++        with tempfile.TemporaryDirectory() as t:
++            hosts = P.choose_hosts(Path(t), env={}, addresses=["8.8.4.4", "192.168.1.5"])[0]
++            self.assertNotIn("0.0.0.0", hosts)
++            self.assertNotIn("8.8.4.4", hosts)
++
++    def test_pult_uses_private_start(self):
++        src = (Path(__file__).resolve().parents[1] / "dante" / "pult.py").read_text(encoding="utf-8")
++        self.assertIn("panel.start(base, say=say)", src)
++        self.assertNotIn("0.0.0.0\"", src.split("panel.start(base, say=say)")[0][-400:])
++
++
++class InternetCallerTest(unittest.TestCase):
++    def test_public_caller_refused_even_with_token(self):
++        with tempfile.TemporaryDirectory() as t:
++            b = Path(t)
++            setup_base(b)
++            srv, _thr, tok = P.start(b, port=0, host="127.0.0.1")
++            url = f"http://127.0.0.1:{srv.server_address[1]}/?t={tok}"
++            try:
++                self.assertEqual(urllib.request.urlopen(url, timeout=5).status, 200)
++                with mock.patch.object(P, "is_private_client", return_value=False):
++                    for req in (urllib.request.Request(url), urllib.request.Request(
++                            url.replace("/?", "/task?"), data=b"task=x", method="POST")):
++                        with self.assertRaises(urllib.error.HTTPError) as c:
++                            urllib.request.urlopen(req, timeout=5)
++                        self.assertEqual(c.exception.code, 403)
++                self.assertEqual(list((b / "inbox").glob("web-*.json")), [])
++            finally:
++                srv.shutdown()
++                srv.server_close()
++
++
++class StartFallbackTest(unittest.TestCase):
++    def test_unbindable_address_falls_back_to_localhost(self):
++        with tempfile.TemporaryDirectory() as t:
++            b = Path(t)
++            setup_base(b)
++            said = []
++            # EN: 203.0.113.5 (TEST-NET-3) is never on this PC / UA: 203.0.113.5 ніколи не належить цьому ПК
++            with mock.patch.object(P, "choose_hosts", return_value=(["203.0.113.5"], "test")):
++                srv, _thr, tok = P.start(b, port=0, say=lambda *a: said.append(" ".join(map(str, a))), wait_s=0)
++            try:
++                self.assertEqual(srv.server_address[0], "127.0.0.1")
++                page = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/?t={tok}", timeout=5).read()
++                self.assertIn("Данте".encode("utf-8"), page)
++                self.assertTrue(any("203.0.113.5" in x for x in said))
++            finally:
++                srv.shutdown()
++                srv.server_close()
++
++    def test_second_listener_when_address_appears(self):
++        with tempfile.TemporaryDirectory() as t:
++            b = Path(t)
++            setup_base(b)
++            said = []
++            # EN: 127.0.0.2 stands in for a Wi-Fi/Tailscale address that appears later (loopback works on Linux and Windows)
++            # UA: 127.0.0.2 замість адреси Wi-Fi/Tailscale, що з'являється пізніше (loopback працює і на Linux, і на Windows)
++            answers = iter([(["127.0.0.1"], "no address yet")])
++            with mock.patch.object(P, "choose_hosts", side_effect=lambda *a, **k: next(answers, (["127.0.0.2"], "Wi-Fi"))):
++                srv, _thr, tok = P.start(b, port=0, say=lambda *a: said.append(" ".join(map(str, a))),
++                                         wait_s=5, step_s=0.1)
++                port = srv.server_address[1]
++                deadline = time.time() + 5
++                while time.time() < deadline and not any("new address" in x for x in said):
++                    time.sleep(0.05)
++            try:
++                self.assertTrue(any("new address" in x for x in said), said)
++                page = urllib.request.urlopen(f"http://127.0.0.2:{port}/?t={tok}", timeout=5).read()
++                self.assertIn("Данте".encode("utf-8"), page)
++            finally:
++                srv.shutdown()
++                srv.server_close()
++
++    def test_explicit_host_unchanged(self):
++        with tempfile.TemporaryDirectory() as t:
++            b = Path(t)
++            setup_base(b)
++            srv, _thr, _tok = P.start(b, port=0, host="127.0.0.1")
++            try:
++                self.assertEqual(srv.server_address[0], "127.0.0.1")
++            finally:
++                srv.shutdown()
++                srv.server_close()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_web_security.py b/tests/test_web_security.py
+new file mode 100644
+index 0000000..2a31734
+--- /dev/null
++++ b/tests/test_web_security.py
+@@ -0,0 +1,196 @@
++"""Spec (Claude, 19.12.2026, audit 18.12): the local dashboard (dante/webform.py) must not take orders from
++other websites open in the author's browser, and must never send an existing key to a new host.
++Rules:
++  1) Host header only 127.0.0.1 / localhost / [::1] with the dashboard port (DNS rebinding);
++  2) a browser Origin must be the dashboard itself; chrome-extension:// is accepted only on /api/pisar/*;
++  3) every POST and every /api/pisar/* call needs X-Dante-Token = C:\\DANTE\\web-token.txt; read-only GETs
++     (page, status, reports) stay open to local tools (launcher, guard) because other sites cannot read them;
++  4) the page carries the token in <meta name="dante-token"> and adds the header to its own fetch calls;
++  5) add_model from the web: an existing key_env is reused only for a host that already uses it.
++Специфікація: веб-панель не виконує команд від чужих сайтів (Host, Origin, токен) і не віддає наявний ключ
++на нову адресу."""
++import http.client
++import json
++import shutil
++import subprocess
++import tempfile
++import threading
++import unittest
++from pathlib import Path
++from types import SimpleNamespace
++from unittest import mock
++
++from dante import webform as W
++
++TK = "t" * 32   # fake test token, not a secret / тестовий токен, не секрет
++
++
++def hdrs(port, **extra):
++    h = {"Host": f"127.0.0.1:{port}"}
++    h.update(extra)
++    return h
++
++
++class RequestAllowedTest(unittest.TestCase):
++    P = 48100
++
++    def ok(self, method, path, **h):
++        return W.request_allowed(method, path, hdrs(self.P, **h), TK, self.P)[0]
++
++    def test_foreign_host_refused_even_with_token(self):
++        h = {"Host": f"evil.example:{self.P}", "X-Dante-Token": TK}
++        self.assertFalse(W.request_allowed("GET", "/api/status", h, TK, self.P)[0])
++        self.assertFalse(W.request_allowed("GET", "/", {}, TK, self.P)[0])
++
++    def test_post_needs_token(self):
++        self.assertFalse(self.ok("POST", "/api/models/add"))
++        self.assertFalse(self.ok("POST", "/api/models/add", **{"X-Dante-Token": "wrong"}))
++        self.assertTrue(self.ok("POST", "/api/models/add", **{"X-Dante-Token": TK}))
++
++    def test_foreign_origin_refused_even_with_token(self):
++        for origin in ("https://evil.example", "null", f"http://127.0.0.1:{self.P + 1}"):
++            self.assertFalse(self.ok("POST", "/api/ask", Origin=origin, **{"X-Dante-Token": TK}), origin)
++
++    def test_own_origin_with_token(self):
++        for origin in (f"http://127.0.0.1:{self.P}", f"http://localhost:{self.P}"):
++            self.assertTrue(self.ok("POST", "/api/ask", Origin=origin, **{"X-Dante-Token": TK}))
++
++    def test_read_only_get_open_for_local_tools(self):
++        for path in ("/", "/api/status", "/api/reports", "/api/models"):
++            self.assertTrue(self.ok("GET", path), path)
++
++    def test_pisar_needs_token_or_extension(self):
++        self.assertFalse(self.ok("GET", "/api/pisar/next?sites=chatgpt"))
++        self.assertTrue(self.ok("GET", "/api/pisar/next?sites=chatgpt", **{"X-Dante-Token": TK}))
++        ext = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
++        self.assertTrue(self.ok("GET", "/api/pisar/next", Origin=ext))
++        self.assertTrue(self.ok("POST", "/api/pisar/result", Origin=ext))
++        # EN: an extension origin opens nothing else / UA: розширення не відкриває нічого іншого
++        self.assertFalse(self.ok("POST", "/api/models/add", Origin=ext))
++        self.assertFalse(self.ok("POST", "/api/models/add", Origin=ext, **{"X-Dante-Token": TK}))
++
++    def test_empty_token_never_matches(self):
++        self.assertFalse(W.request_allowed("POST", "/api/ask", hdrs(self.P, **{"X-Dante-Token": ""}), "", self.P)[0])
++
++
++class TokenFileTest(unittest.TestCase):
++    def test_make_and_reuse(self):
++        with tempfile.TemporaryDirectory() as t:
++            f = Path(t) / "web-token.txt"
++            a = W.load_or_make_token(f)
++            self.assertGreaterEqual(len(a), 24)
++            self.assertEqual(W.load_or_make_token(f), a)
++            self.assertEqual(W.read_token(f), a)
++            f.write_text("short\n", encoding="utf-8")
++            self.assertNotEqual(W.load_or_make_token(f), "short")
++
++
++class LiveServerTest(unittest.TestCase):
++    def setUp(self):
++        self.old = W._TOKEN["v"]
++        W._TOKEN["v"] = TK
++        self.srv = W.ExclusiveServer(("127.0.0.1", 0), W.H)
++        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
++        self.port = self.srv.server_address[1]
++
++    def tearDown(self):
++        self.srv.shutdown()
++        self.srv.server_close()
++        W._TOKEN["v"] = self.old
++
++    def req(self, method, path, body=None, **h):
++        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
++        try:
++            c.request(method, path, body=body, headers=h)
++            r = c.getresponse()
++            return r.status, r.read().decode("utf-8", "replace"), r
++        finally:
++            c.close()
++
++    def test_evil_site_cannot_add_model(self):
++        """EN: the attack from the audit: a hidden form posts a model with the attacker's URL and GROQ_API_KEY.
++        UA: атака з аудиту: прихована форма шле модель з адресою зловмисника і GROQ_API_KEY."""
++        body = json.dumps({"name": "x", "base_url": "https://evil.example/v1", "model": "m", "key_env": "GROQ_API_KEY"})
++        with mock.patch.object(W, "add_model") as add:
++            st, _, _ = self.req("POST", "/api/models/add", body, **{"Content-Type": "text/plain",
++                                "Origin": "https://evil.example", "Content-Length": str(len(body))})
++            self.assertEqual(st, 403)
++            st, _, _ = self.req("POST", "/api/models/add", body, **{"Content-Type": "text/plain",
++                                "Content-Length": str(len(body))})
++            self.assertEqual(st, 403)
++            add.assert_not_called()
++
++    def test_own_page_with_token_works(self):
++        body = json.dumps({"msg": "привіт"})
++        with mock.patch.object(W, "ask_kermanych", return_value="ok") as ask:
++            st, txt, _ = self.req("POST", "/api/ask", body.encode("utf-8"), **{
++                "Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}",
++                "X-Dante-Token": TK})
++            self.assertEqual(st, 200)
++            self.assertEqual(json.loads(txt)["answer"], "ok")
++            ask.assert_called_once()
++
++    def test_page_carries_token_and_safe_headers(self):
++        st, page, r = self.req("GET", "/")
++        self.assertEqual(st, 200)
++        self.assertIn(f'<meta name="dante-token" content="{TK}">', page)
++        self.assertNotIn("__DANTE_TOKEN__", page)
++        self.assertIn("X-Dante-Token", page)
++        self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
++        self.assertIsNone(r.getheader("Access-Control-Allow-Origin"))
++
++    def test_rebinding_host_refused(self):
++        st, _, _ = self.req("GET", "/", Host=f"evil.example:{self.port}")
++        self.assertEqual(st, 403)
++
++    def test_page_script_parses(self):
++        node = shutil.which("node")
++        if not node:
++            self.skipTest("node not installed / node немає")
++        page = W.PAGE
++        js = page[page.index("<script>") + len("<script>"):page.rindex("</script>")]
++        with tempfile.TemporaryDirectory() as t:
++            f = Path(t) / "page.js"
++            f.write_text(js, encoding="utf-8")
++            r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
++            self.assertEqual(r.returncode, 0, r.stderr)
++
++
++class KeyHostTest(unittest.TestCase):
++    PROV = [SimpleNamespace(name="groq", base_url="https://api.groq.com/openai/v1", api_key_env="GROQ_API_KEY"),
++            SimpleNamespace(name="or", base_url="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY")]
++
++    def test_existing_key_only_same_host(self):
++        self.assertFalse(W.key_host_ok("GROQ_API_KEY", "https://evil.example/v1", self.PROV))
++        self.assertTrue(W.key_host_ok("GROQ_API_KEY", "https://api.groq.com/openai/v1", self.PROV))
++        self.assertTrue(W.key_host_ok("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1", self.PROV))
++
++    def test_new_key_name_is_free(self):
++        self.assertTrue(W.key_host_ok("NEWAI_API_KEY", "https://new.example/v1", self.PROV))
++
++    def test_add_model_refuses_key_to_new_host(self):
++        with mock.patch.object(W, "key_host_ok", return_value=False), \
++                mock.patch("dante.models_hub.upsert") as up, mock.patch.object(W, "check_models") as chk:
++            msg = W.add_model({"name": "x", "base_url": "https://evil.example/v1", "model": "m",
++                               "key_env": "GROQ_API_KEY"})
++            self.assertIn("Не додано", msg)
++            up.assert_not_called()
++            chk.assert_not_called()
++
++
++class TestersSendTokenTest(unittest.TestCase):
++    def test_testers_post_has_token_header(self):
++        src = (Path(__file__).resolve().parents[1] / "dante" / "testers.py").read_text(encoding="utf-8")
++        self.assertIn("X-Dante-Token", src)
++
++    def test_pisar_extension_sends_token(self):
++        root = Path(__file__).resolve().parents[1] / "tools" / "pisar-extension"
++        js = (root / "background.js").read_text(encoding="utf-8")
++        self.assertIn("X-Dante-Token", js)
++        self.assertIn('name="dante-token"', js)
++        self.assertNotIn("fetch(`${base}/api/pisar", js)
++        self.assertEqual(json.loads((root / "manifest.json").read_text(encoding="utf-8"))["version"], "0.1.6")
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tools/pisar-extension/background.js b/tools/pisar-extension/background.js
+index 4ff6ed7..eed73d9 100644
+--- a/tools/pisar-extension/background.js
++++ b/tools/pisar-extension/background.js
+@@ -10,6 +10,26 @@ const SITES = {
+ const KEEP_DAYS = 3;          // EN: archive DANTE chats after 3 days / UA: архівувати чати Данте через 3 дні
+ let busy = false;
+ 
++// EN: 0.1.6 — DANTE asks for its token on every /api/pisar/* call (audit 18.12). The token sits in the
++//     dashboard page (<meta name="dante-token">); only this PC and this extension can read that page.
++// UA: 0.1.6 — Данте вимагає токен на кожен /api/pisar/* (аудит 18.12). Токен лежить у сторінці дашборда;
++//     прочитати її можуть лише цей ПК і це розширення.
++let TOKEN = "";
++
++async function readToken(base) {
++  try {
++    const html = await (await fetch(`${base}/`, { cache: "no-store" })).text();
++    const m = html.match(/name="dante-token" content="([^"]+)"/);
++    TOKEN = m ? m[1] : "";
++  } catch (e) { TOKEN = ""; }
++}
++
++function api(url, opts = {}) {
++  const o = Object.assign({ cache: "no-store" }, opts);
++  o.headers = Object.assign({}, opts.headers || {}, { "X-Dante-Token": TOKEN });
++  return fetch(url, o);
++}
++
+ async function dante() {
+   const cached = (await chrome.storage.local.get("port")).port;
+   const ports = cached ? [cached] : [];
+@@ -17,7 +37,12 @@ async function dante() {
+   for (const p of ports) {
+     try {
+       const r = await fetch(`http://127.0.0.1:${p}/api/status`, { cache: "no-store" });
+-      if (r.ok) { await chrome.storage.local.set({ port: p }); return `http://127.0.0.1:${p}`; }
++      if (r.ok) {
++        await chrome.storage.local.set({ port: p });
++        const base = `http://127.0.0.1:${p}`;
++        await readToken(base);
++        return base;
++      }
+     } catch (e) {}
+   }
+   return null;
+@@ -49,7 +74,8 @@ async function finish(tabId, res) {
+     return startJob(j.task, j.base, true);
+   }
+   try {
+-    await fetch(`${j.base}/api/pisar/result`, {
++    if (!TOKEN) await readToken(j.base);
++    await api(`${j.base}/api/pisar/result`, {
+       method: "POST", headers: { "Content-Type": "application/json" },
+       body: JSON.stringify({ id: j.id, text: res.text || "", url: res.url || "", error: res.ok ? "" : (res.error || "?") }),
+     });
+@@ -84,7 +110,7 @@ async function tick() {
+     const base = await dante();
+     if (!base) return;
+     // EN: a task for any site / UA: задача для будь-якого сайту
+-    const r = await fetch(`${base}/api/pisar/next?sites=${Object.keys(SITES).join(",")}`, { cache: "no-store" });
++    const r = await api(`${base}/api/pisar/next?sites=${Object.keys(SITES).join(",")}`);
+     const task = await r.json();
+     if (task && task.id) {
+       // EN: 0.1.3 — no long sendMessage (the service worker was killed while waiting); the page reports back itself.
+@@ -97,13 +123,13 @@ async function tick() {
+     for (const [tid, j] of Object.entries(jobs0))
+       if (Date.now() - j.t > 360000) await finish(Number(tid), { ok: false, error: "сторінка не повідомила результат за 6 хв" });
+     // EN: Cleaner — archive old DANTE chats (archive only, never delete) / UA: Прибиральник — лише архів
+-    const c = await (await fetch(`${base}/api/pisar/cleanup?keep_days=${KEEP_DAYS}`, { cache: "no-store" })).json();
++    const c = await (await api(`${base}/api/pisar/cleanup?keep_days=${KEEP_DAYS}`)).json();
+     const item = (c.items || [])[0];
+     if (item) {
+       const tab = await chrome.tabs.create({ url: item.url, active: false });
+       await waitTabComplete(tab.id);
+       const res = await sendToTab(tab.id, { type: "archive", url: item.url });
+-      await fetch(`${base}/api/pisar/archived`, {
++      await api(`${base}/api/pisar/archived`, {
+         method: "POST", headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({ url: item.url, ok: !!res.ok, note: res.note || res.error || "" }),
+       });
+diff --git a/tools/pisar-extension/manifest.json b/tools/pisar-extension/manifest.json
+index f5e4468..52a9389 100644
+--- a/tools/pisar-extension/manifest.json
++++ b/tools/pisar-extension/manifest.json
+@@ -1,7 +1,7 @@
+ {
+   "manifest_version": 3,
+   "name": "DANTE Писар",
+-  "version": "0.1.5",
++  "version": "0.1.6",
+   "description": "Pisar for DANTE: asks web AI chats in YOUR Chrome (your logins), marks chats «⟦від ДАНТЕ⟧», archives them later. Local only (127.0.0.1). No passwords.",
+   "permissions": ["tabs", "alarms", "storage", "scripting"],
+   "host_permissions": [
+-- 
+2.43.0
+

@@ -1,0 +1,1701 @@
+From c724c69d376bf5987da99705d50ccacb8fbdb6b7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:16:39 +0000
+Subject: [PATCH] =?UTF-8?q?DANTE=20Publicist=20at=20Claude=20level=20/=20?=
+ =?UTF-8?q?=D0=9F=D1=83=D0=B1=D0=BB=D1=96=D1=86=D0=B8=D1=81=D1=82=20=D0=94?=
+ =?UTF-8?q?=D0=B0=D0=BD=D1=82=D0=B5=20=D0=BD=D0=B0=20=D1=80=D1=96=D0=B2?=
+ =?UTF-8?q?=D0=BD=D1=96=20Claude?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Plan first, links checked, every point checked, honest summary; articles with outline,
+mechanical checks (length, language, russianisms, hype, numbers not in facts), Critic and
+up to 2 revisions; built-in publicist chat with memory, evidence files and masked secrets.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ AI-CONTROL.md                         |   1 +
+ README.md                             |   2 +-
+ dante/daily_agents.py                 |  27 +
+ dante/publicist.py                    | 768 ++++++++++++++++++++++++++
+ dante/publicist_chat.py               | 194 +++++++
+ dante/voice.py                        |  60 +-
+ dante/webform.py                      |  19 +-
+ docs/HANDOFF-2026-12-18-publitsyst.md |  64 +++
+ tests/test_publicist.py               | 317 +++++++++++
+ tests/test_publicist_chat.py          |  88 +++
+ 10 files changed, 1534 insertions(+), 6 deletions(-)
+ create mode 100644 dante/publicist.py
+ create mode 100644 dante/publicist_chat.py
+ create mode 100644 docs/HANDOFF-2026-12-18-publitsyst.md
+ create mode 100644 tests/test_publicist.py
+ create mode 100644 tests/test_publicist_chat.py
+
+diff --git a/AI-CONTROL.md b/AI-CONTROL.md
+index fc20cd9..5d2b841 100644
+--- a/AI-CONTROL.md
++++ b/AI-CONTROL.md
+@@ -59,6 +59,7 @@
+ | `python -m dante.master` | Майстер: збої з журналів → квитки |
+ | `python -m dante.autofix enqueue` / `integrate` / `archive` | самолікування: збої → задачі / вбудувати прийняте / прибрати дублікати |
+ | `python -m dante.daily_agents` | Публіцист і Комендант |
++| `python -m dante.publicist report` / `articles [N]` | лише Публіцист: звіт або готові тексти (N — скільки перших місць) |
+ | `python -m dante {run|plan|bench|console}` | класичні команди збирача |
+ | `python C:\DANTE\dante\knyaz_update4.py` | оновити мураху з GitHub (з відкатом) |
+ 
+diff --git a/README.md b/README.md
+index 4d5949b..1710372 100644
+--- a/README.md
++++ b/README.md
+@@ -28,7 +28,7 @@ Repo: https://github.com/yuschenko-mehan/dante-public · Повний посіб
+ | **Писар у твоєму Chrome** / Pisar extension | Розширення `tools/pisar-extension` (0.1.5): пише в ChatGPT у твоєму власному Chrome з твоїми входами, ставить мітку «⟦від ДАНТЕ⟧», забирає відповідь (перевірено: «17+25» → «42» за 24 с) і записує адресу чату; прибиральник згодом **архівує** такі чати (не видаляє). Встановлення: `chrome://extensions` → Режим розробника → «Завантажити розпаковане» → тека `tools\pisar-extension`. |
+ | **Зір на мурасі** / Vision on the ant | Князь-мураха (ноутбук) з qwen2.5vl:3b читає таблиці з картинок у JSON (перевірено 12/12 і 15/15 клітинок), уночі проходить тренувальний набір і складає результати для арханта в `outbox/for-archant/`. |
+ | **Зір** / Vision | Локальні моделі зору (qwen2.5vl:3b, gemma3:4b) описують картинки; іспит на еталонному знімку; Тренер Зору на кресленнях DXF (формат Autodesk). |
+-| **Публіцист** / Publicist | Щодня ≥ 10 пропозицій просування по світу (куди / що саме / чому саме там / ризики / крок) + окрема **розмова з Публіцистом** з довгою пам'яттю, що читає звіти й дає шляхи-докази. |
++| **Публіцист** / Publicist | Щодня ≥ 20 безкоштовних для України місць по світу: спершу план, повтори й закриті місця відкидаються, кожне посилання відкривається, кожен пункт (куди / що подати / вимоги / чому безкоштовно / чому саме там / ризики / крок) перевіряється; звіт починається з чесного підсумку. На кожне місце — готовий текст: план → текст → перевірка обсягу, мови, русизмів, перебільшень і цифр, яких немає у фактах → Критик → до 2 доробок. Окрема **розмова з Публіцистом**: довга пам'ять, читає файли-докази, позначає вигадані шляхи, приховує ключі. Нічого не подає сам. |
+ | **Вікно проєктів, Збирач доказів** / Projects window, Evidence | Реєстр усіх проєктів (щоб не заважали одне одному й ділили Писаря/Читача); збірник доказів того, що реально зроблено. |
+ | **Мурахи (Князь)** / Ants | Інші ПК (ноути) з тим самим Данте: сторож самопідйому, **ощадний режим від батареї**, **самооновлення з GitHub** раз на добу (`knyaz_update4.py`, з відкатом). |
+ | **Реліз** / Release | Повний набір тестів (445) + секрет-скан → публікація на GitHub. |
+diff --git a/dante/daily_agents.py b/dante/daily_agents.py
+index a986cae..0085bb3 100644
+--- a/dante/daily_agents.py
++++ b/dante/daily_agents.py
+@@ -47,6 +47,22 @@ def _model_say(system: str, user: str, max_tokens: int = 600, avoid: str = "", w
+ 
+ 
+ def publicist() -> None:
++    """EN: the new Publicist (dante/publicist.py: plan -> links checked -> blocks -> rating -> summary); the old
++           single-pass report stays as a fallback when the models give no plan.
++       UA: новий Публіцист (dante/publicist.py: план -> перевірка посилань -> блоки -> рейтинг -> підсумок); старий
++           звіт в один прохід лишається запасним, коли моделі не дають плану."""
++    try:
++        from dante import publicist as pub
++        st = pub.report(root=D, out=OUT)
++        if st is not None:
++            print(f"publicist report written: {st}")
++            return
++    except Exception as e:
++        print(f"publicist: new pipeline failed ({type(e).__name__}: {str(e)[:120]}), using the old one")
++    _publicist_legacy()
++
++
++def _publicist_legacy() -> None:
+     # EN: facts the model may rely on — everything else must be phrased as a PROPOSAL, never as done.
+     # UA: факти, на які модель може спиратись; решта — лише як ПРОПОЗИЦІЯ, ніколи як «вже зроблено».
+     facts = ("Факти (і тільки вони): ДАНТЕ — безкоштовний самовідновлюваний оркестратор для Windows; керує "
+@@ -222,6 +238,17 @@ def write_article(item: dict, facts: str) -> dict:
+ 
+ 
+ def articles(limit: int = 0) -> int:
++    """EN: ready texts via the new pipeline (outline, checks, Critic, revisions); the old one if it fails.
++       UA: готові тексти новим шляхом (план, перевірки, Критик, доробки); старим, якщо новий упав."""
++    try:
++        from dante import publicist as pub
++        return pub.write_all(limit, root=D)
++    except Exception as e:
++        print(f"articles: new pipeline failed ({type(e).__name__}: {str(e)[:120]}), using the old one")
++    return _articles_legacy(limit)
++
++
++def _articles_legacy(limit: int = 0) -> int:
+     rep = OUT / "publicist-report.md"
+     if not rep.exists():
+         publicist()
+diff --git a/dante/publicist.py b/dante/publicist.py
+new file mode 100644
+index 0000000..9d5a513
+--- /dev/null
++++ b/dante/publicist.py
+@@ -0,0 +1,768 @@
++"""
++publicist.py — the Publicist of DANTE, rebuilt to write the way Claude writes: plan first, check facts and links,
++               check the text against the venue's requirements, fix, and say honestly what is not verified.
++publicist.py — Публіцист Данте, перебудований так, як пише Claude: спершу план, далі перевірка фактів і посилань,
++               перевірка тексту за вимогами місця, доробка і чесний підсумок того, що не перевірено.
++
++EN: Two jobs.
++    1) report(): >= 20 FREE-for-Ukraine venues worldwide. The model first proposes candidates as JSON, DANTE removes
++       repeats and closed venues and opens every link, then the model writes the 7-point block only for the venues that
++       survived; missing points are repaired once; the report opens with 1-3 honest sentences for the author.
++    2) write_all(): for every venue a ready text. Requirements (language, length, kind) are read from the venue block,
++       the model writes an outline, then the text; mechanical checks (length, language, russianisms, hype words,
++       numbers that are not in the facts, title) + the Critic (another model) decide; up to 2 revisions; the best
++       version is kept; a "check before submitting" list is always appended.
++    Nothing is ever submitted anywhere: the author decides. Standard library only; the model and the link checker
++    are passed in, so the tests run without network.
++UA: Дві роботи.
++    1) report(): щонайменше 20 БЕЗКОШТОВНИХ для України місць по світу. Модель спершу пропонує кандидатів у JSON,
++       Данте прибирає повтори й закриті місця та відкриває кожне посилання, а модель пише блок із 7 пунктів лише
++       для місць, що лишились; пропущені пункти дописуються один раз; звіт починається з 1-3 чесних речень.
++    2) write_all(): на кожне місце готовий текст. Вимоги (мова, обсяг, вид) береться з блоку місця, модель пише
++       план, потім текст; механічні перевірки (обсяг, мова, русизми, слова-перебільшення, цифри, яких немає у
++       фактах, заголовок) + Критик (інша модель) вирішують; до 2 доробок; лишається найкраща версія; блок
++       «Перед подачею перевірити» додається завжди.
++    Нічого нікуди не подається: вирішує автор. Лише стандартна бібліотека; модель і перевірку посилань передають
++    ззовні, тож тести працюють без мережі.
++"""
++from __future__ import annotations
++
++import json
++import re
++import time
++import urllib.error
++import urllib.request
++from pathlib import Path
++
++from dante import voice
++
++D = Path(r"C:\DANTE")
++OUT = D / "outbox"
++ART = OUT / "publicist-articles"
++REPORT = OUT / "publicist-report.md"
++
++# EN: four regions of five (the author's rule 2026-12-16: >= 20 worldwide). / UA: чотири напрямки по п'ять.
++REGIONS = [
++    (1, "Україна, ЄС, США, Велика Британія, Азія (журнали, медіа, програми підтримки)"),
++    (2, "міжнародні фонди й гранти на open-source та ШІ"),
++    (3, "журнали й архіви відкритого доступу без APC, конференції з безкоштовною участю чи грантами на участь"),
++    (4, "спільноти, конкурси, хакатони, медіа й технічні блоги"),
++]
++PER_REGION = 5
++TOTAL = 20
++
++# EN: venues the author already learned are closed (lesson 2026-12-15). / UA: місця, про які відомо, що закриті.
++CLOSED = ("oscon", "opensource.com")
++
++FIELDS = [
++    ("where", "Куди"),
++    ("what", "Що подати"),
++    ("req", "Вимоги"),
++    ("free", "Чому безкоштовно для України"),
++    ("why", "Чому саме там"),
++    ("risks", "Ризики"),
++    ("next", "Наступний крок"),
++]
++NOT_YET = ("Статей, публікацій, грантів, користувачів-клієнтів і нагород у проєкту ПОКИ НЕМАЄ.")
++SHORT_FACTS = ("ДАНТЕ — безкоштовний самовідновлюваний оркестратор для Windows; керує багатьма безкоштовними ШІ; "
++               "естафета потягів між моделями з обходом вичерпаних квот; бригади, критик, тестувальники, Майстер; "
++               "публічний репозиторій github.com/yuschenko-mehan/dante-public; двомовний EN+UA. " + NOT_YET)
++
++
++# ---------------------------------------------------------------- helpers / допоміжне
++
++def _default_say():
++    from dante.daily_agents import _model_say
++    return _model_say
++
++
++def _json(text: str) -> dict | None:
++    """EN: first JSON object in a model answer (balanced braces). / UA: перший JSON-об'єкт у відповіді моделі."""
++    from dante.critic import _extract_first_json
++    raw = _extract_first_json(text or "")
++    try:
++        d = json.loads(raw) if raw else None
++    except Exception:
++        d = None
++    return d if isinstance(d, dict) else None
++
++
++def norm_name(name: str) -> str:
++    """EN: name for comparing repeats ("«Hacker News»" == "hacker news"). / UA: назва для пошуку повторів."""
++    s = (name or "").casefold()
++    s = re.sub(r"[«»\"'`*_()\[\]]", " ", s)
++    s = re.sub(r"[^\w]+", " ", s)
++    return re.sub(r"\s+", " ", s).strip()
++
++
++def _url_key(url: str) -> str:
++    u = re.sub(r"^https?://(www\.)?", "", (url or "").strip().casefold())
++    return u.rstrip("/")
++
++
++def is_closed(name: str, url: str = "") -> bool:
++    t = f"{name} {url}".casefold()
++    return any(c in t for c in CLOSED)
++
++
++def facts(root: Path = D) -> str:
++    """EN: the fact base: README + AI-CONTROL + the newest release note + what DANTE does NOT have yet.
++       UA: база фактів: README + AI-CONTROL + найсвіжіший реліз + чого в Данте ще НЕМАЄ."""
++    parts = []
++    repo = root / "dante"
++    for p in (repo / "README.md", repo / "AI-CONTROL.md"):
++        try:
++            parts.append(p.read_text(encoding="utf-8")[:9000])
++        except Exception:
++            pass
++    try:
++        rel = sorted(repo.glob("RELEASE-*.md"), key=lambda p: p.stat().st_mtime)
++        if rel:
++            parts.append("Останній реліз:\n" + rel[-1].read_text(encoding="utf-8")[:3000])
++    except Exception:
++        pass
++    if not parts:
++        return SHORT_FACTS
++    parts.append("Публічний репозиторій: github.com/yuschenko-mehan/dante-public. " + NOT_YET)
++    return "\n\n".join(parts)
++
++
++# ---------------------------------------------------------------- links / посилання
++
++URL_RE = re.compile(r"https?://[^\s)\]>»\"'<,]+")
++
++
++def check_url(url: str, timeout: int = 12) -> str:
++    """EN: "ok" (opens), "dead" (404/410/no such site) or "unknown" (blocked, slow, server error).
++       UA: "ok" (відкривається), "dead" (404/410/немає сайту) або "unknown" (блокує, повільно, помилка сервера)."""
++    url = (url or "").rstrip(".;:")
++    if not url.startswith(("http://", "https://")):
++        return "unknown"
++    headers = {"User-Agent": "Mozilla/5.0 (link check)"}
++    for method in ("HEAD", "GET"):
++        try:
++            req = urllib.request.Request(url, method=method, headers=headers)
++            with urllib.request.urlopen(req, timeout=timeout) as r:
++                return "ok" if r.status < 400 else "unknown"
++        except urllib.error.HTTPError as e:
++            if e.code in (404, 410):
++                return "dead"
++            if method == "HEAD" and e.code in (400, 403, 405, 501):
++                continue                           # EN/UA: some sites refuse HEAD / деякі сайти не приймають HEAD
++            return "unknown"
++        except urllib.error.URLError as e:
++            reason = str(getattr(e, "reason", e)).lower()
++            if "name or service not known" in reason or "getaddrinfo" in reason or "nodename" in reason:
++                return "dead"
++            return "unknown"
++        except Exception:
++            return "unknown"
++    return "unknown"
++
++
++def check_links(urls, fetch=check_url, limit: int = 80) -> dict:
++    """EN: {url: status} for unique urls, 8 at once. / UA: {посилання: стан}, по 8 одночасно."""
++    uniq = []
++    for u in urls:
++        u = (u or "").rstrip(".;:")
++        if u and u not in uniq:
++            uniq.append(u)
++    uniq = uniq[:limit]
++    if not uniq:
++        return {}
++    from concurrent.futures import ThreadPoolExecutor
++
++    def one(u):
++        try:
++            return fetch(u)
++        except Exception:
++            return "unknown"
++    with ThreadPoolExecutor(max_workers=8) as ex:
++        return dict(zip(uniq, ex.map(one, uniq)))
++
++
++LINK_MARK = {"ok": "✅ відкривається", "dead": "❌ не відкрилось — перевірити", "unknown": "❓ не вдалося перевірити"}
++
++
++def mark_dead_links(text: str, links: dict) -> str:
++    """EN: put a visible mark after every dead link in a text. / UA: позначити кожне мертве посилання в тексті."""
++    def rep(m):
++        u = m.group(0)
++        return u + " [ПОСИЛАННЯ НЕ ВІДКРИЛОСЬ — перевірити]" if links.get(u.rstrip(".;:")) == "dead" else u
++    return URL_RE.sub(rep, text or "")
++
++
++# ---------------------------------------------------------------- report: plan / звіт: план
++
++def _plan_prompt(fx: str, n: int, ban: list[str]) -> str:
++    regions = "\n".join(f"{i}) {r}" for i, r in REGIONS)
++    banned = ("\nЦІ МІСЦЯ ВЖЕ Є АБО ВІДКИНУТІ, НЕ ПРОПОНУЙ ЇХ: " + "; ".join(ban[:80])) if ban else ""
++    return (f"ФАКТИ ПРО ДАНТЕ (і тільки вони):\n{fx[:6000]}\n\n"
++            f"Запропонуй {n} РІЗНИХ місць по всьому світу, де варто розповісти про ДАНТЕ. Лише ті, що діють зараз, і "
++            "лише БЕЗКОШТОВНІ для України: без внеску за подачу, публікацію (APC) чи участь, або з офіційним "
++            "звільненням для українських авторів чи заявників. Розподіли між напрямками приблизно порівну:\n"
++            f"{regions}\n\nПосилання давай лише те, яке знаєш напевно (головна сторінка краще, ніж вигадана глибока); "
++            "якщо не знаєш — порожній рядок." + banned +
++            '\n\nВідповідай ЛИШЕ JSON: {"venues": [{"name": "назва", "country": "країна або «міжнародне»", '
++            '"region": 1-4, "kind": "журнал/грант/конференція/спільнота/медіа/конкурс", "url": "https://..."}]}')
++
++
++def plan_venues(say, fx: str, n: int = 30, ban: list[str] | None = None) -> list[dict]:
++    """EN: candidate venues from the model (JSON), up to 2 attempts. / UA: кандидати від моделі (JSON), до 2 спроб."""
++    system = voice.system_prompt("publicist", extra="Відповідай лише JSON, без пояснень.")
++    for _ in range(2):
++        d = _json(say(system, _plan_prompt(fx, n, ban or []), max_tokens=4000))
++        rows = (d or {}).get("venues")
++        if isinstance(rows, list):
++            out = []
++            for r in rows:
++                if not isinstance(r, dict) or not str(r.get("name", "")).strip():
++                    continue
++                try:
++                    reg = int(r.get("region", 0))
++                except Exception:
++                    reg = 0
++                out.append({"name": str(r["name"]).strip()[:120], "country": str(r.get("country", "")).strip()[:60],
++                            "region": reg if 1 <= reg <= len(REGIONS) else 0,
++                            "kind": str(r.get("kind", "")).strip()[:40], "url": str(r.get("url", "")).strip()[:300]})
++            if out:
++                return out
++    return []
++
++
++def select_venues(cands: list[dict], links: dict, total: int = TOTAL, per_region: int = PER_REGION):
++    """EN: remove repeats, closed venues and dead links; keep the regions balanced; working links first.
++       UA: прибрати повтори, закриті місця й мертві посилання; тримати баланс напрямків; спершу робочі посилання.
++       Returns (chosen, rejected[(name, why)])."""
++    seen_n, seen_u, rejected, alive = set(), set(), [], []
++    for c in cands:
++        nk, uk = norm_name(c["name"]), _url_key(c.get("url", ""))
++        if nk in seen_n or (uk and uk in seen_u):
++            rejected.append((c["name"], "повтор"))
++            continue
++        seen_n.add(nk)
++        if uk:
++            seen_u.add(uk)
++        if is_closed(c["name"], c.get("url", "")):
++            rejected.append((c["name"], "відомо, що закрите"))
++            continue
++        st = links.get(c.get("url", "").rstrip(".;:"), "none") if c.get("url") else "none"
++        if st == "dead":
++            rejected.append((c["name"], "посилання не відкрилось"))
++            continue
++        alive.append(dict(c, link=st))
++    rank = {"ok": 0, "unknown": 1, "none": 2}
++    alive.sort(key=lambda c: rank.get(c["link"], 3))          # EN/UA: stable: model order kept inside a rank
++    chosen, counts = [], {}
++    for c in alive:
++        if len(chosen) >= total:
++            break
++        if counts.get(c["region"], 0) < per_region:
++            chosen.append(c)
++            counts[c["region"]] = counts.get(c["region"], 0) + 1
++    for c in alive:                                           # EN/UA: fill up if a region was short / добрати
++        if len(chosen) >= total:
++            break
++        if c not in chosen:
++            chosen.append(c)
++    order = {r: i for i, (r, _) in enumerate(REGIONS)}
++    chosen.sort(key=lambda c: order.get(c["region"], 99))
++    return chosen, rejected
++
++
++# ---------------------------------------------------------------- report: blocks / звіт: блоки
++
++def _block_prompt(fx: str, group: list[tuple[int, dict]]) -> str:
++    lines = "\n".join(f"{n}. «{v['name']}» ({v['country'] or '?'}; {v['kind'] or '?'}; {v.get('url') or 'посилання невідоме'})"
++                      for n, v in group)
++    fmt = "\n".join(f"**{label}:** ..." for _, label in FIELDS)
++    return (f"ФАКТИ ПРО ДАНТЕ (і тільки вони):\n{fx[:8000]}\n\nОпиши РІВНО ці місця, з тими самими номерами й назвами:\n"
++            f"{lines}\n\nДля кожного — блок рівно в такому вигляді (кожен пункт в один рядок, без вкладених списків):\n"
++            f"## N. «Назва» (країна)\n{fmt}\n\nЩо в пунктах: «Куди» — назва, країна, посилання; «Що подати» — стаття, "
++            "заявка, демо чи доповідь і кут подачі; «Вимоги» — формат і обсяг, мова, хто може подаватись, дедлайн "
++            "(або «перевірити»), документи; «Чому безкоштовно для України» — яке саме звільнення чи чому немає внеску; "
++            "«Чому саме там» — чим ДАНТЕ відповідає тематиці й аудиторії, який шанс; «Ризики» — і що підготувати; "
++            "«Наступний крок» — одна конкретна дія автора. Чого не знаєш напевно (дедлайн, сума, безкоштовність) — "
++            "пиши «перевірити». Нічого про ДАНТЕ не описуй як уже зроблене, якщо цього немає у фактах. Без вступу.")
++
++
++_HEAD_RE = re.compile(r"^\s*#{0,4}\s*(?:\*\*)?(\d{1,2})\.\s+(.+?)(?:\*\*)?\s*$")
++
++
++def parse_blocks(md: str) -> dict:
++    """EN: {n: {"title", "fields": {key: text}}} from the model's blocks. / UA: розбір блоків моделі."""
++    items, cur = {}, None
++    labels = {label.casefold(): key for key, label in FIELDS}
++    for line in (md or "").splitlines():
++        m = _HEAD_RE.match(line)
++        # EN: a header is "## N." or "**N." (or the first numbered line); "2. ..." inside a point is a continuation.
++        # UA: заголовок — «## N.» чи «**N.» (або перший нумерований рядок); «2. ...» всередині пункту — продовження.
++        if (m and int(m.group(1)) not in items
++                and (cur is None or line.lstrip().startswith(("#", "**")) or re.match(r"^\s*\d{1,2}\.\s+«", line))):
++            cur = {"title": m.group(2).strip(), "fields": {}}
++            items[int(m.group(1))] = cur
++            continue
++        if cur is None:
++            continue
++        fm = re.match(r"^\s*(?:[-*]|\d{1,2}[.)])?\s*\*{0,2}([^:*]{3,60}?)\*{0,2}\s*:\s*\*{0,2}\s*(.*)$", line)
++        found = fm.group(1).strip().casefold() if fm else ""
++        key = next((k for lab, k in labels.items() if found.startswith(lab)), None) if found else None
++        if key:
++            cur["fields"][key] = fm.group(2).strip()
++            cur["_last"] = key
++        elif line.strip() and cur.get("_last"):
++            k = cur["_last"]                                   # EN/UA: a wrapped line joins its point
++            cur["fields"][k] = (cur["fields"][k] + "; " + line.strip(" -*")).strip("; ")
++    for it in items.values():
++        it.pop("_last", None)
++    return items
++
++
++def missing_fields(item: dict | None) -> list[str]:
++    f = (item or {}).get("fields", {})
++    return [label for key, label in FIELDS if len(f.get(key, "").strip()) < 3]
++
++
++def _one_line(t: str) -> str:
++    return re.sub(r"\s*\n\s*", "; ", (t or "").strip())
++
++
++def render_item(n: int, venue: dict, item: dict | None, links: dict) -> str:
++    """EN: one venue in a fixed format (each point on one line, so split_report and the web read it safely).
++       UA: одне місце у сталому вигляді (кожен пункт в один рядок, тож split_report і веб читають його надійно)."""
++    title = f"«{venue['name']}»" + (f" ({venue['country']})" if venue.get("country") else "")
++    f = (item or {}).get("fields", {})
++    out = [f"## {n}. {title}"]
++    for key, label in FIELDS:
++        val = _one_line(f.get(key, "")) or "[ПЕРЕВІРИТИ: модель не дала цей пункт]"
++        out.append(f"**{label}:** {mark_dead_links(val, links)}")
++        if key == "where":
++            url = venue.get("url", "")
++            out.append(f"**Посилання:** {url} ({LINK_MARK.get(venue.get('link'), '❓ не вдалося перевірити')})"
++                       if url else "**Посилання:** немає — знайти офіційний сайт")
++    miss = missing_fields(item)
++    if miss:
++        out.append("**⚠️ Неповно:** бракує — " + ", ".join(miss))
++    return "\n".join(out)
++
++
++def detail(say, fx: str, chosen: list[dict]) -> dict:
++    """EN: 7-point blocks in groups of five; missing points are asked for once more.
++       UA: блоки з 7 пунктів групами по п'ять; пропущені пункти дописуються ще раз."""
++    system = voice.system_prompt("publicist", extra="Зараз ти пишеш блоки звіту для автора. Формат — суворо як у "
++                                                    "завданні.")
++    numbered = list(enumerate(chosen, 1))
++    items: dict = {}
++    for i in range(0, len(numbered), 5):
++        group = numbered[i:i + 5]
++        got = parse_blocks(say(system, _block_prompt(fx, group), max_tokens=6000))
++        for n, _v in group:
++            if n in got:
++                items[n] = got[n]
++    weak = [(n, v) for n, v in numbered if missing_fields(items.get(n))]
++    if weak:
++        prev = "\n\n".join(render_item(n, v, items.get(n), {}) for n, v in weak[:10])
++        ask = (_block_prompt(fx, weak[:10]) + "\n\nПопередня спроба пропустила пункти (позначені "
++               "[ПЕРЕВІРИТИ: модель не дала цей пункт]). Дай ці блоки повністю, усі 7 пунктів:\n\n" + prev[:8000])
++        got = parse_blocks(say(system, ask, max_tokens=6000))
++        for n, _v in weak:
++            if n in got and len(missing_fields(got[n])) < len(missing_fields(items.get(n))):
++                items[n] = got[n]
++    return items
++
++
++def rating(say, chosen: list[dict], items: dict) -> list[tuple[int, str]]:
++    """EN: top-5 from the model (validated); fallback — complete venues with working links.
++       UA: топ-5 від моделі (з перевіркою); запасний — повні пункти з робочими посиланнями."""
++    brief = "\n".join(f"{n}. {v['name']} — {_one_line(items.get(n, {}).get('fields', {}).get('why', ''))[:200]}"
++                      for n, v in enumerate(chosen, 1))
++    d = _json(say(voice.system_prompt("publicist", extra="Відповідай лише JSON."),
++                  f"Місця для подачі про ДАНТЕ:\n{brief}\n\nОбери топ-5 за шансом на успіх і користю для ДАНТЕ. "
++                  'JSON: {"top": [{"n": номер, "why": "одне речення чому"}]}', max_tokens=1200))
++    top = []
++    for r in (d or {}).get("top", []) if isinstance((d or {}).get("top"), list) else []:
++        try:
++            n = int(r.get("n"))
++        except Exception:
++            continue
++        if 1 <= n <= len(chosen) and n not in [t[0] for t in top]:
++            top.append((n, _one_line(str(r.get("why", "")))[:240] or "—"))
++        if len(top) == 5:
++            break
++    if len(top) < 5:
++        for n, v in enumerate(chosen, 1):
++            if len(top) == 5:
++                break
++            if n not in [t[0] for t in top] and not missing_fields(items.get(n)):
++                top.append((n, "повний опис" + (", посилання відкривається" if v.get("link") == "ok" else "")))
++    return top
++
++
++def summary(chosen: list[dict], items: dict, rejected: list) -> str:
++    """EN: 1-3 honest sentences for the author, conclusion first. / UA: 1-3 чесні речення, висновок першим."""
++    k = len(chosen)
++    if not k:
++        return "Цього разу жодного місця не знайшов: моделі не відповіли або всі пропозиції відпали."
++    ok = sum(1 for c in chosen if c.get("link") == "ok")
++    unk = k - ok
++    weak = sum(1 for n in range(1, k + 1) if missing_fields(items.get(n)))
++    dead = sum(1 for _, why in rejected if why == "посилання не відкрилось")
++    s = (f"Знайшов {k} {voice.plural(k, ('місце', 'місця', 'місць'))} для розповіді про Данте, "
++         f"усі заявлені як безкоштовні для України.")
++    s2 = f" Посилання відкриваються у {ok} з {k}"
++    s2 += f", ще {unk} перевірити не вдалося" if unk else ""
++    s2 += f"; {dead} {voice.plural(dead, ('місце', 'місця', 'місць'))} з мертвими посиланнями я прибрав." if dead else "."
++    s3 = (f" Неповних описів: {weak}." if weak else "")
++    s4 = " Безкоштовність і дедлайни пропонує модель, тож перед подачею їх треба звірити на сайті місця."
++    return s + s2 + s3 + s4
++
++
++def report(say=None, fetch=check_url, root: Path = D, out: Path | None = None) -> dict | None:
++    """EN: build and write publicist-report.md. Returns stats, or None when the model gave no plan (caller falls back).
++       UA: зібрати й записати publicist-report.md. Повертає підсумок або None, якщо модель не дала плану."""
++    say = say or _default_say()
++    out = out or (root / "outbox")
++    fx = facts(root)
++    cands = plan_venues(say, fx, n=30)
++    if not cands:
++        return None
++    links = check_links([c["url"] for c in cands if c.get("url")], fetch=fetch)
++    chosen, rejected = select_venues(cands, links)
++    if len(chosen) < TOTAL:                                   # EN/UA: one more round for the missing ones / ще раунд
++        more = plan_venues(say, fx, n=TOTAL - len(chosen) + 8,
++                           ban=[c["name"] for c in cands] + [r[0] for r in rejected])
++        if more:
++            links.update(check_links([c["url"] for c in more if c.get("url")], fetch=fetch))
++            chosen, rejected = select_venues(cands + more, links)
++    items = detail(say, fx, chosen)
++    extra_urls = [u for it in items.values() for v in it.get("fields", {}).values() for u in URL_RE.findall(v)]
++    links.update(check_links([u for u in extra_urls if u.rstrip(".;:") not in links], fetch=fetch))
++    top = rating(say, chosen, items) if chosen else []
++    day = time.strftime("%Y-%m-%d %H:%M")
++    body = [f"# Публіцист / Publicist — {day}", "", summary(chosen, items, rejected), "", "---", ""]
++    body += [render_item(n, v, items.get(n), links) + "\n" for n, v in enumerate(chosen, 1)]
++    if top:
++        body += ["## РЕЙТИНГ топ-5", ""] + [f"{i}. **{chosen[n - 1]['name']}** (№{n}) — {why}"
++                                             for i, (n, why) in enumerate(top, 1)] + [""]
++    if rejected:
++        body += ["### Відкинуто", ""] + [f"- {name} — {why}" for name, why in rejected[:40]] + [""]
++    body += [f"Посилання перевірені {day} запитом до сайту. Решту (вимоги, безкоштовність, дедлайни) пише модель — "
++             "це пропозиції, а не перевірені факти. Нічого нікуди не подано."]
++    out.mkdir(parents=True, exist_ok=True)
++    (out / "publicist-report.md").write_text("\n".join(body) + "\n", encoding="utf-8")
++    return {"venues": len(chosen), "links_ok": sum(1 for c in chosen if c.get("link") == "ok"),
++            "incomplete": sum(1 for n in range(1, len(chosen) + 1) if missing_fields(items.get(n))),
++            "rejected": len(rejected)}
++
++
++# ---------------------------------------------------------------- articles: requirements and checks
++# ---------------------------------------------------------------- статті: вимоги й перевірки
++
++_POST_WORDS = ("пост", "допис", "tweet", "reddit", "hacker news", "show hn", "mastodon", "linkedin", "x.com", "твіт")
++
++
++def parse_requirements(text: str) -> dict:
++    """EN: language, length and kind of text from the venue block. / UA: мова, обсяг і вид тексту з блоку місця."""
++    t = (text or "").casefold()
++    lang = "uk"
++    m = re.search(r"мов\w*[^\n.;]{0,40}?(англ|english|укр|ukrain)", t)
++    if m:
++        lang = "en" if m.group(1) in ("англ", "english") else "uk"
++    elif re.search(r"англійськ|english", t) and not re.search(r"українськ", t):
++        lang = "en"
++    kind = "post" if any(w in t for w in _POST_WORDS) else (
++        "application" if re.search(r"заявк|application|proposal", t) else "article")
++    lo, hi = (80, 400) if kind == "post" else (600, 1200)
++    r = re.search(r"(\d[\d\s]{1,6})\s*(?:–|-|—|до)\s*(\d[\d\s]{1,6})\s*(слів|words|знак|символ|characters)", t)
++    one = re.search(r"(?:до|не більше|max(?:imum)?|up to)\s*(\d[\d\s]{1,6})\s*(слів|words|знак|символ|characters)", t)
++    single = re.search(r"(\d[\d\s]{1,6})\s*(слів|words|знак|символ|characters)", t)
++
++    def words(n: str, unit: str) -> int:
++        v = int(re.sub(r"\s", "", n))
++        return round(v / 6.5) if unit.startswith(("знак", "символ", "char")) else v
++    if r:
++        lo, hi = words(r.group(1), r.group(3)), words(r.group(2), r.group(3))
++    elif one:
++        hi = words(one.group(1), one.group(2))
++        lo = min(lo, int(hi * 0.6))
++    elif single:
++        v = words(single.group(1), single.group(2))
++        lo, hi = int(v * 0.8), int(v * 1.2)
++    if lo > hi:
++        lo, hi = hi, lo
++    return {"lang": lang, "min_words": max(20, lo), "max_words": max(40, hi), "kind": kind}
++
++
++CHECKLIST = "Перед подачею перевірити:"
++_HYPE = re.compile(r"(революційн\w*|унікальн\w*|найкращ\w*|перш\w+ у світі|світового рівня|проривн\w*|ідеальн\w*|"
++                   r"не має аналогів|revolutionary|groundbreaking|world[- ]class|best[- ]in[- ]class|first[- ]ever|"
++                   r"game[- ]chang\w*|unparalleled|unique in the world)", re.I)
++_NUM = re.compile(r"(?<![\w.,/])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)(\s*%)?")
++_PLACEHOLDER = re.compile(r"\[ПЕРЕВІРИТИ[^\]]*\]", re.I)
++
++
++def _body(text: str) -> str:
++    """EN: the text without the checklist, placeholders, links and header comments. / UA: текст без службового."""
++    t = re.split(re.escape(CHECKLIST), text or "", maxsplit=1)[0]
++    t = re.sub(r"<!--.*?-->", " ", t, flags=re.S)
++    t = _PLACEHOLDER.sub(" ", t)
++    return URL_RE.sub(" ", t)
++
++
++def numbers_not_in_facts(text: str, fx: str, allowed: str = "") -> list[str]:
++    """EN: numbers in the text (>= 10, or any percent) that appear nowhere in the facts — a sign of invention.
++       Years 1990-2035 are allowed. UA: цифри в тексті (>= 10 або відсотки), яких немає у фактах, — ознака вигадки."""
++    known = set()
++    for src in (fx or "", allowed or ""):
++        for m in _NUM.finditer(src):
++            known.add(re.sub(r"[\s\u00a0]", "", m.group(1)).replace(",", "."))
++    body = re.sub(r"(?m)^\s*\d{1,2}[.)]\s", " ", _body(text))          # EN/UA: list numbering is not a fact
++    bad = []
++    for m in _NUM.finditer(body):
++        v = re.sub(r"[\s\u00a0]", "", m.group(1)).replace(",", ".")
++        pct = bool(m.group(2))
++        try:
++            f = float(v)
++        except ValueError:
++            continue
++        if not pct and (f < 10 or (1990 <= f <= 2035 and f.is_integer())):
++            continue
++        if v not in known:
++            shown = m.group(0).strip()
++            if shown not in bad:
++                bad.append(shown)
++    return bad
++
++
++def word_count(text: str) -> int:
++    t = re.sub(r"(?m)^#+\s*", "", _body(text))
++    return len(re.findall(r"[\w'’-]+", t))
++
++
++def check_article(text: str, req: dict, fx: str = "", allowed: str = "") -> list[tuple[str, str]]:
++    """EN: mechanical problems of a ready text: [(code, plain-language detail)]. [] = fine.
++       Codes: empty, no_title, too_short, too_long, wrong_language, russian_letters, russianisms, hype,
++       numbers_not_in_facts, no_checklist (the last one is fixed automatically, the rest go back to the model).
++       UA: механічні проблеми готового тексту: [(код, пояснення простими словами)]. [] = усе гаразд."""
++    t = (text or "").strip()
++    if not t:
++        return [("empty", "Текст порожній.")]
++    out = []
++    first = next((ln for ln in t.splitlines() if ln.strip()), "")
++    if not first.lstrip().startswith("# "):
++        out.append(("no_title", "Текст має починатися з рядка «# Заголовок»."))
++    n = word_count(t)
++    lo, hi = req.get("min_words", 600), req.get("max_words", 1200)
++    if n < lo * 0.9:
++        out.append(("too_short", f"Обсяг {n} слів, а потрібно {lo}–{hi}."))
++    elif n > hi * 1.1:
++        out.append(("too_long", f"Обсяг {n} слів, а потрібно {lo}–{hi}: скороти без втрати фактів."))
++    cyr, lat = voice._letters(_body(t))
++    total = cyr + lat
++    if total >= 40:
++        if req.get("lang") == "en" and cyr > 0.2 * total:
++            out.append(("wrong_language", "Місце вимагає англійську, а текст переважно не англійською."))
++        if req.get("lang") == "uk" and cyr < 0.6 * total:
++            out.append(("wrong_language", "Місце вимагає українську, а текст переважно не українською."))
++    if req.get("lang") == "uk":
++        if voice._RUSSIAN_ONLY.search(_body(t)):
++            out.append(("russian_letters", "У тексті є російські літери (ы, э, ъ, ё)."))
++        rus = voice.find_russianisms(_body(t))
++        if rus:
++            out.append(("russianisms", "Русизми: " + "; ".join(f"«{w}» → {fix}" for w, fix in rus[:10]) + "."))
++    hype = sorted({m.group(1).lower() for m in _HYPE.finditer(_body(t))})
++    if hype:
++        out.append(("hype", "Перебільшення без доказів: " + ", ".join(hype[:8]) + "."))
++    nums = numbers_not_in_facts(t, fx, allowed)
++    if nums:
++        out.append(("numbers_not_in_facts", "Цифри, яких немає у фактах: " + ", ".join(nums[:10]) +
++                    ". Прибери їх або заміни на [ПЕРЕВІРИТИ: ...]."))
++    if CHECKLIST.casefold() not in t.casefold():
++        out.append(("no_checklist", "Немає блоку «Перед подачею перевірити:»."))
++    return out
++
++
++AUTO_FIXED = {"no_checklist"}
++
++
++def ensure_checklist(text: str, req: dict, venue_title: str, dead_links: list[str]) -> str:
++    """EN: always end with a concrete "check before submitting" list (keeps the model's one and adds what is missing).
++       UA: завжди закінчувати конкретним списком «Перед подачею перевірити» (лишає список моделі й додає бракуюче)."""
++    t = (text or "").rstrip()
++    must = [f"дедлайн, шаблон і правила подачі на сайті місця «{venue_title}»",
++            "що подача й публікація справді безкоштовні для заявників з України",
++            f"обсяг ({word_count(t)} слів; вимога {req['min_words']}–{req['max_words']}) і мову "
++            f"({'англійська' if req['lang'] == 'en' else 'українська'})"]
++    holes = sorted({m.group(0) for m in _PLACEHOLDER.finditer(t)})
++    must += [f"заповнити {h}" for h in holes[:10]]
++    must += [f"посилання {u} не відкрилось — знайти правильне" for u in dead_links[:5]]
++    if CHECKLIST.casefold() in t.casefold():
++        tail = re.split(re.escape(CHECKLIST), t, maxsplit=1, flags=re.I)[1].casefold()
++        add = [m for m in must if m.split(" ", 2)[-1][:25].casefold() not in tail]
++        return t + ("\n" + "\n".join(f"- {m}" for m in add) if add else "") + "\n"
++    return t + f"\n\n---\n\n**{CHECKLIST}**\n" + "\n".join(f"- {m}" for m in must) + "\n"
++
++
++# ---------------------------------------------------------------- articles: writing / статті: написання
++
++def plan_article(say, item: dict, fx: str, req: dict) -> dict | None:
++    """EN: outline before writing (as Claude plans): thesis, audience, sections, which facts to use.
++       UA: план перед письмом (як планує Claude): головна думка, аудиторія, розділи, які факти брати."""
++    d = _json(say(voice.system_prompt("writer", extra="Зараз лише план, відповідай лише JSON."),
++                  f"ФАКТИ ПРО ДАНТЕ:\n{fx[:10000]}\n\nМІСЦЕ І ВИМОГИ:\n№{item['n']}. {item['title']}\n{item['text'][:3000]}\n\n"
++                  f"Вид тексту: {req['kind']}; мова: {'англійська' if req['lang'] == 'en' else 'українська'}; "
++                  f"обсяг {req['min_words']}–{req['max_words']} слів.\nСклади план тексту. JSON: {{\"title\": \"...\", "
++                  "\"thesis\": \"головна думка одним реченням\", \"audience\": \"хто читає і що їм важливо\", "
++                  "\"sections\": [\"розділ: що в ньому\"], \"facts\": [\"факти з ФАКТІВ, на які спираємось\"], "
++                  "\"unknown\": [\"чого немає у фактах і треба позначити [ПЕРЕВІРИТИ]\"]}", max_tokens=1500))
++    if d and isinstance(d.get("sections"), list) and d["sections"]:
++        return d
++    return None
++
++
++def critic(say, text: str, fx: str, req: dict, avoid: str = "") -> dict:
++    """EN: a different model checks facts AND fit to the venue. / UA: інша модель перевіряє факти І відповідність місцю."""
++    raw = say("Ти — суворий Критик. Перевіряєш текст про ДАНТЕ: кожне фактичне твердження — лише за наданими "
++              "ФАКТАМИ, і чи текст відповідає вимогам місця. Відповідай ЛИШЕ JSON.",
++              f"ФАКТИ:\n{fx[:14000]}\n\nВИМОГИ МІСЦЯ: мова {req['lang']}, обсяг {req['min_words']}–{req['max_words']} слів, "
++              f"вид {req['kind']}.\n\nТЕКСТ:\n{text[:14000]}\n\nПоверни JSON: {{\"verdict\": \"ok\" або \"fix\", "
++              "\"unsupported\": [твердження, яких немає у фактах або які їм суперечать — вигадані цифри, користувачі, "
++              "нагороди, публікації, партнери, функції], \"style\": [що заважає подачі: немає головної думки на "
++              "початку, вода, повтори, не та структура для цього місця], \"notes\": \"коротко\"}}. Плани, подані як "
++              "плани, і позначки [ПЕРЕВІРИТИ] — не помилка.", max_tokens=1500, avoid=avoid)
++    d = _json(raw)
++    if not d or d.get("verdict") not in ("ok", "fix"):
++        return {"verdict": "unknown", "unsupported": [], "style": [], "notes": "Критик не відповів у форматі"}
++    d["unsupported"] = [str(x) for x in d.get("unsupported") or [] if str(x).strip()][:20]
++    d["style"] = [str(x) for x in d.get("style") or [] if str(x).strip()][:10]
++    return d
++
++
++def _score(issues: list, v: dict) -> int:
++    return (sum(1 for c, _ in issues if c not in AUTO_FIXED) + 2 * len(v.get("unsupported", []))
++            + (1 if v.get("verdict") == "fix" and not v.get("unsupported") and v.get("style") else 0))
++
++
++def _write_prompt(item: dict, fx: str, req: dict, plan: dict | None) -> str:
++    p = (f"ФАКТИ ПРО ДАНТЕ (і тільки вони):\n{fx[:14000]}\n\nМІСЦЕ І ВИМОГИ:\n№{item['n']}. {item['title']}\n"
++         f"{item['text'][:4000]}\n\nНапиши ГОТОВИЙ текст ({req['kind']}) про ДАНТЕ саме для цього місця. Мова: "
++         f"{'англійська' if req['lang'] == 'en' else 'українська'}. Обсяг: {req['min_words']}–{req['max_words']} слів. "
++         "Почни з рядка «# Заголовок». Наприкінці — блок «Перед подачею перевірити:».")
++    if plan:
++        p += "\n\nПЛАН (тримайся його):\n" + json.dumps(plan, ensure_ascii=False)[:3000]
++    return p
++
++
++def _revise_prompt(base: str, text: str, issues: list, v: dict) -> str:
++    probs = [d for c, d in issues if c not in AUTO_FIXED]
++    probs += [f"Немає у фактах: {x} — прибери або заміни на [ПЕРЕВІРИТИ: ...]" for x in v.get("unsupported", [])]
++    probs += [f"Подача: {x}" for x in v.get("style", [])]
++    return (base + "\n\nПОПЕРЕДНЯ ВЕРСІЯ мала проблеми. Виправ УСІ, решту лиши як є:\n" +
++            "\n".join(f"- {p}" for p in probs) + f"\n\nПОПЕРЕДНЯ ВЕРСІЯ:\n{text[:9000]}")
++
++
++def write_article(item: dict, fx: str, say=None, rounds: int = 2, fetch=check_url) -> dict:
++    """EN: requirements -> outline -> text -> checks + Critic -> up to `rounds` revisions -> best version + checklist.
++       UA: вимоги -> план -> текст -> перевірки + Критик -> до `rounds` доробок -> найкраща версія + список перевірки."""
++    say = say or _default_say()
++    req = parse_requirements(item.get("title", "") + "\n" + item.get("text", ""))
++    allowed = item.get("title", "") + "\n" + item.get("text", "")
++    plan = plan_article(say, item, fx, req)
++    who: list = []
++    base = _write_prompt(item, fx, req, plan)
++    sys_w = voice.system_prompt("writer")
++    text = say(sys_w, base, max_tokens=6000, who=who)
++    writer = who[0] if who else ""
++    if not text:
++        return {"n": item["n"], "title": item["title"], "status": "❌ не написано", "text": "", "issues": [],
++                "critic": {}, "fixed": False, "writer": "", "plan": plan, "rounds": 0}
++    best = None
++    used = 0
++    for r in range(rounds + 1):
++        issues = check_article(text, req, fx, allowed)
++        v = critic(say, text, fx, req, avoid=writer)
++        sc = _score(issues, v)
++        if best is None or sc < best[0]:
++            best = (sc, text, issues, v)
++        if sc == 0 and v["verdict"] != "fix":
++            break
++        if r == rounds:
++            break
++        t2 = say(sys_w, _revise_prompt(base, text, issues, v), max_tokens=6000)
++        if not t2:
++            break
++        text, used = t2, used + 1
++    _sc, text, issues, v = best
++    links = check_links(URL_RE.findall(text), fetch=fetch)
++    dead = [u for u, s in links.items() if s == "dead"]
++    text = ensure_checklist(mark_dead_links(text, links), req, item["title"], dead)
++    issues = [i for i in check_article(text, req, fx, allowed) if i[0] not in AUTO_FIXED]
++    if v["unsupported"]:
++        status = "⚠️ Критик: є непідтверджене"
++    elif issues:
++        status = "⚠️ Не за вимогами: " + "; ".join(c for c, _ in issues)
++    elif v["verdict"] == "unknown":
++        status = "⚠️ Критик не дав вердикту — перевірити вручну"
++    else:
++        status = "✅ Достовірно і за вимогами"
++    return {"n": item["n"], "title": item["title"], "status": status, "fixed": used > 0, "writer": writer,
++            "critic": v, "issues": issues, "plan": plan, "rounds": used, "req": req, "dead_links": dead, "text": text}
++
++
++def _slug(t: str) -> str:
++    s = re.sub(r"[^0-9A-Za-zА-Яа-яІіЇїЄєҐґ]+", "-", t).strip("-")
++    return s[:50] or "venue"
++
++
++def write_all(limit: int = 0, say=None, root: Path = D, fetch=check_url, workers: int = 4) -> int:
++    """EN: a ready text for every venue of the report + INDEX.md. / UA: готовий текст на кожне місце звіту + INDEX.md."""
++    from dante.daily_agents import split_report
++    say = say or _default_say()
++    out = root / "outbox"
++    rep = out / "publicist-report.md"
++    if not rep.exists() and report(say=say, fetch=fetch, root=root) is None:
++        return 0
++    items = split_report(rep.read_text(encoding="utf-8"))
++    if limit:
++        items = items[:limit]
++    fx = facts(root)
++    art = out / "publicist-articles"
++    art.mkdir(parents=True, exist_ok=True)
++    from concurrent.futures import ThreadPoolExecutor
++    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
++        res = list(ex.map(lambda it: write_article(it, fx, say=say, fetch=fetch), items))
++    ok = sum(1 for r in res if r["status"].startswith("✅"))
++    k = len(res)
++    idx = [f"# Статті Публіциста — {time.strftime('%Y-%m-%d %H:%M')}\n",
++           (f"Готово {k} {voice.plural(k, ('текст', 'тексти', 'текстів'))}; без зауважень — {ok}. "
++            "Нічого не подано: подає лише автор, після списку «Перед подачею перевірити» в кінці кожного тексту.\n"),
++           "| № | Куди | Стан | Слів | Файл |", "|---|---|---|---|---|"]
++    for r in res:
++        fn = f"{r['n']:02d}-{_slug(r['title'])}.md"
++        c = r.get("critic", {})
++        un = "\n".join(f"- {x}" for x in c.get("unsupported", [])) or "- немає"
++        iss = "\n".join(f"- {d}" for _, d in r.get("issues", [])) or "- немає"
++        head = (f"<!-- {r['title']} | {r['status']} | автор-модель: {r.get('writer', '')} | доробок: {r.get('rounds', 0)} -->\n"
++                f"> **Куди:** {r['title']}  \n> **Стан:** {r['status']}  \n> **Критик, непідтверджене:**\n{un}\n"
++                f"> **Механічна перевірка:**\n{iss}\n\n---\n\n")
++        (art / fn).write_text(head + r.get("text", ""), encoding="utf-8")
++        idx.append(f"| {r['n']} | {r['title'][:60]} | {r['status'][:60]} | {word_count(r.get('text', ''))} | {fn} |")
++    (art / "INDEX.md").write_text("\n".join(idx) + "\n", encoding="utf-8")
++    print(f"articles: {k}, ok: {ok}")
++    return k
++
++
++def main(argv=None) -> int:
++    import sys
++    argv = sys.argv[1:] if argv is None else argv
++    which = argv[0] if argv else "report"
++    if which == "report":
++        st = report()
++        print(st if st is not None else "publicist: no plan from the models / моделі не дали плану")
++    elif which == "articles":
++        write_all(int(argv[1]) if len(argv) > 1 else 0)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/dante/publicist_chat.py b/dante/publicist_chat.py
+new file mode 100644
+index 0000000..ce9b445
+--- /dev/null
++++ b/dante/publicist_chat.py
+@@ -0,0 +1,194 @@
++"""
++publicist_chat.py — the built-in conversation with the Publicist (web card "💬 Розмова з Публіцистом").
++publicist_chat.py — вбудована розмова з Публіцистом (картка «💬 Розмова з Публіцистом» у веб-панелі).
++
++EN: Same API as the Railway-built projects\\publicist_chat module: ask(q, complete, root, hist_path, evidence_text="")
++    and load(hist_path). What it adds, the way Claude talks:
++    - the shared voice (voice.system_prompt("publicist")): conclusion first, honest, clean Ukrainian;
++    - long memory: the newest ~25 A4 pages of the conversation go into every question;
++    - the model may ask for evidence files with [READ: path]; DANTE reads them (inside C:\\DANTE only, never key
++      files, secrets masked) and asks again — so it answers from files, not from guesses;
++    - every file path the answer cites is checked on disk; a missing one is marked as not confirmed;
++    - the answer goes through voice.check_reply/clean_reply; a non-Ukrainian answer is rewritten once.
++UA: Той самий інтерфейс, що й модуль Залізниці projects\\publicist_chat: ask(...) і load(...). Що додає, як Claude:
++    - спільний голос: висновок першим, чесно, чиста українська;
++    - довга пам'ять: останні ~25 сторінок А4 розмови йдуть у кожне питання;
++    - модель може попросити файл-доказ рядком [READ: шлях]; Данте читає його (лише всередині C:\\DANTE, ніколи
++      файли з ключами, секрети приховано) і питає знову, тож відповідь спирається на файли, а не на здогадки;
++    - кожен шлях до файлу у відповіді перевіряється на диску; відсутній позначається як непідтверджений;
++    - відповідь проходить voice.check_reply/clean_reply; відповідь не українською переписується один раз.
++"""
++from __future__ import annotations
++
++import json
++import re
++import time
++from pathlib import Path
++
++from dante import voice
++
++MEMORY_CHARS = 75000          # EN/UA: ~25 A4 pages of 3000 characters / ~25 сторінок А4 по 3000 знаків
++READ_LIMIT = 12000
++MAX_READS = 3
++
++SECRET_NAMES = ("keys.txt", ".env", "secret", "token", "credential", "password", "id_rsa", ".pem", ".key", ".pfx")
++SECRET_RE = re.compile(
++    r"(sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
++    r"|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}"
++    r"|(?i:(?:api[_-]?key|token|secret|password|пароль)\s*[=:]\s*)[^\s\"']{8,})")
++READ_RE = re.compile(r"\[READ:\s*([^\]\n]+?)\s*\]")
++PATH_RE = re.compile(r"(?<![\w/\\])((?:outbox|projects|train|dante|daily|relay|docs)[\\/][\w.\-\\/<>]+\.\w{1,5})")
++MODEL_TAG = re.compile(r"\n*—\s*модель:\s*\S+\s*$")
++PROMO = re.compile(r"просуван|пропозиц|куди\s+пода|грант|журнал|стат(т|ей)|конференц|публікац|scopus|конкурс|хакатон",
++                   re.I)
++
++RULES = ("Як працюєш у розмові:\n"
++         "- Спираєшся лише на ФАЙЛИ-ДОКАЗИ й пам'ять розмови. Для кожного твердження про Данте можеш назвати файл.\n"
++         "- Якщо потрібен файл, якого немає перед тобою, напиши окремим рядком [READ: шлях] (шлях відносно "
++         "C:\\DANTE) і більше нічого: Данте прочитає файл і спитає тебе знову. Не вигадуй шляхів.\n"
++         "- Файли з ключами й паролями не читаєш і не переказуєш.\n"
++         "- Коли питають про просування: щонайменше 20 пропозицій по всьому світу, лише безкоштовні для України; "
++         "для кожної — куди, що подати, вимоги, чому безкоштовно, чому саме там, ризики, наступний крок. Чого не "
++         "знаєш напевно (дедлайн, безкоштовність, посилання) — «перевірити».\n"
++         "- Нічого нікуди не подаєш і не публікуєш: подає лише автор.")
++
++
++def mask(text: str) -> str:
++    """EN: hide anything that looks like a key or password. / UA: приховати все, що схоже на ключ чи пароль."""
++    return SECRET_RE.sub("[ПРИХОВАНО]", text or "")
++
++
++def load(hist_path) -> list[dict]:
++    """EN: the conversation history (also reads the Railway module's lines: role + text/content).
++       UA: історія розмови (читає й рядки модуля Залізниці: role + text/content)."""
++    out = []
++    try:
++        for line in Path(hist_path).read_text(encoding="utf-8").splitlines():
++            try:
++                d = json.loads(line)
++            except Exception:
++                continue
++            if isinstance(d, dict):
++                text = d.get("text", d.get("content", ""))
++                role = "user" if str(d.get("role", "")).lower() in ("user", "author", "me") else "assistant"
++                if str(text).strip():
++                    out.append({"role": role, "text": str(text), "ts": d.get("ts", "")})
++    except Exception:
++        pass
++    return out
++
++
++load_history = load
++
++
++def _append(hist_path, role: str, text: str) -> None:
++    try:
++        p = Path(hist_path)
++        p.parent.mkdir(parents=True, exist_ok=True)
++        with p.open("a", encoding="utf-8") as f:
++            f.write(json.dumps({"role": role, "text": text, "ts": time.strftime("%Y-%m-%d %H:%M:%S")},
++                               ensure_ascii=False) + "\n")
++    except Exception:
++        pass
++
++
++def memory(hist: list[dict], limit: int = MEMORY_CHARS) -> str:
++    """EN: the newest messages that fit into `limit` characters, oldest first. / UA: найновіші повідомлення в межах."""
++    picked, size = [], 0
++    for m in reversed(hist):
++        line = ("Автор: " if m["role"] == "user" else "Публіцист: ") + m["text"].strip()
++        if size + len(line) > limit:
++            if not picked:
++                picked.append(line[-limit:])
++            break
++        picked.append(line)
++        size += len(line) + 2
++    return "\n\n".join(reversed(picked))
++
++
++def _is_secret(path: Path) -> bool:
++    n = path.name.casefold()
++    return any(s in n for s in SECRET_NAMES)
++
++
++def read_file(root, rel: str, limit: int = READ_LIMIT) -> str:
++    """EN: read an evidence file inside root (no escape outside, no key files, secrets masked).
++       UA: прочитати файл-доказ усередині root (без виходу за межі, без файлів із ключами, секрети приховано)."""
++    root = Path(root).resolve()
++    rel = (rel or "").strip().strip("`'\"").replace("\\", "/")
++    rel = re.sub(r"^(?:[a-zA-Z]:)?/*(?:DANTE/)?", "", rel, flags=re.I)
++    try:
++        p = (root / rel).resolve()
++        p.relative_to(root)
++    except Exception:
++        return f"[{rel}: поза межами C:\\DANTE — не читаю]"
++    if _is_secret(p):
++        return f"[{rel}: файл із ключами — не читаю]"
++    if not p.is_file():
++        return f"[{rel}: файлу немає]"
++    try:
++        return mask(p.read_text(encoding="utf-8", errors="replace")[:limit])
++    except Exception as e:
++        return f"[{rel}: не вдалося прочитати: {type(e).__name__}]"
++
++
++def cited_paths(text: str) -> list[str]:
++    seen = []
++    for m in PATH_RE.finditer(text or ""):
++        p = m.group(1).rstrip(".,;:)")
++        if p not in seen:
++            seen.append(p)
++    return seen
++
++
++def _missing_paths(text: str, root) -> list[str]:
++    root = Path(root)
++    out = []
++    for p in cited_paths(text):
++        if "<" in p or "*" in p:
++            continue                                  # EN/UA: a pattern like projects/<проєкт>/*.py / шаблон
++        if not (root / p.replace("\\", "/")).exists():
++            out.append(p)
++    return out
++
++
++def ask(q: str, complete, root, hist_path, evidence_text: str = "", rounds: int = 2) -> str:
++    """EN: one turn of the conversation. `complete(system, user) -> str` is the model (the web passes one that already
++       puts the evidence pack in front). UA: один хід розмови. `complete(system, user) -> str` — модель."""
++    q = (q or "").strip()
++    if not q:
++        return "Напиши питання Публіцисту."
++    hist = load(hist_path)
++    system = voice.system_prompt("publicist", extra=RULES)
++    mem = memory(hist)
++    user = (("ПАМ'ЯТЬ РОЗМОВИ:\n" + mem + "\n\n") if mem else "") + "НОВЕ ПИТАННЯ АВТОРА:\n" + mask(q)
++    ans = complete(system, user) or ""
++    for _ in range(max(0, rounds)):
++        reqs = READ_RE.findall(ans)
++        if not reqs:
++            break
++        files = "\n\n".join(f"## {r}\n{read_file(root, r)}" for r in reqs[:MAX_READS])
++        ans = complete(system, user + "\n\nФАЙЛИ, ЯКІ ТИ ПРОСИВ:\n" + files +
++                       "\n\nТепер відповідай автору, без рядків [READ: ...].") or ans
++    tag = MODEL_TAG.search(ans)
++    tag_txt = tag.group(0).strip() if tag else ""
++    body = MODEL_TAG.sub("", ans)
++    body = READ_RE.sub("", body)
++    long_ok = bool(PROMO.search(q))
++    issues = voice.check_reply(body, max_words=3000 if long_ok else 250)
++    if {"not_ukrainian", "russian_letters"} & set(issues) or voice.find_russianisms(body):
++        fixed = complete("Перепиши текст чистою українською мовою, без русизмів. Зміст, факти, шляхи до файлів і "
++                         "посилання не змінюй. Поверни лише текст.", body) or ""
++        fixed = MODEL_TAG.sub("", fixed)
++        if fixed.strip() and not ({"not_ukrainian", "russian_letters"} & set(voice.check_reply(fixed, max_words=4000))):
++            body = fixed
++    body = voice.clean_reply(body)
++    if not body:
++        body = "Модель не дала відповіді. Спробуй ще раз трохи пізніше або переформулюй питання."
++    missing = _missing_paths(body, root)
++    if missing:
++        body += "\n\n" + "\n".join(f"Файлу «{p}» на диску немає, тож це посилання не підтверджене." for p in missing[:5])
++    body = mask(body) + (("\n\n" + tag_txt) if tag_txt else "")
++    _append(hist_path, "user", mask(q))
++    _append(hist_path, "assistant", body)
++    return body
+diff --git a/dante/voice.py b/dante/voice.py
+index 9561178..dfe29f1 100644
+--- a/dante/voice.py
++++ b/dante/voice.py
+@@ -32,15 +32,36 @@ ROLES = {
+                   "задачі на код Залізниці. Код ти сам не пишеш."),
+     "master": "Ти — Майстер Данте: знаходиш причину помилки в журналі й кажеш, як її виправити.",
+     "report": "Ти пишеш автору короткий підсумок роботи Данте за журналом.",
++    "publicist": ("Ти — Публіцист Данте: розмовляєш з автором про просування проєкту, шукаєш місця по світу, "
++                  "де про Данте варто розповісти, і спираєшся лише на факти й файли-докази. Нічого нікуди не подаєш: "
++                  "подає лише автор."),
++    "writer": ("Ти — Публіцист Данте, що пише готові тексти (статті, заявки, дописи) про проєкт для конкретного "
++               "місця. Пишеш як досвідчений автор: ясно, конкретно, чесно, без реклами."),
+ }
+ 
++# EN: rules for TEXTS about DANTE (articles, applications, posts) — how Claude writes a public text.
++# UA: правила для ТЕКСТІВ про Данте (статті, заявки, дописи) — як пише публічний текст Claude.
++ARTICLE_RULES = """Правила тексту (обов'язкові):
++1. Перший абзац — головна думка: що таке Данте і чому це важливо саме для читачів цього місця.
++2. Кожне твердження про Данте — лише з ФАКТІВ. Чого там немає (цифри, користувачі, нагороди, партнери, дати) —
++   пиши [ПЕРЕВІРИТИ: що саме], а не вигадуй.
++3. Без перебільшень: не «революційний», «унікальний», «найкращий», «перший у світі», якщо цього немає у фактах.
++4. Конкретика замість загальних слів: які ролі є в Данте, що кожна робить, які обмеження.
++5. Чесно про стан: що працює, що є лише планом, чого ще немає (публікацій, користувачів, грантів).
++6. Структура: заголовок «# ...», короткі абзаци, підзаголовки там, де їх чекає формат місця.
++7. Мова — та, якої вимагає місце. Українська — чиста, без русизмів і суржику. Англійська — проста й точна.
++8. Обсяг — у межах вимог місця. Не розтягуй повторами.
++9. Наприкінці — блок «Перед подачею перевірити:» зі списком того, що автор має звірити на сайті місця."""
++
+ ESCALATE = "ESCALATE"
+ 
+ 
+ def system_prompt(role: str = "kermanych", allowed_actions: list[str] | None = None, extra: str = "") -> str:
+     """EN: system prompt for a role = role intro + voice rules (+ allowed actions, + extra).
+-       UA: системний промпт ролі = опис ролі + правила голосу (+ дозволені дії, + додаткове)."""
+-    parts = [ROLES.get(role, ROLES["kermanych"]), VOICE_RULES]
++           The "writer" role gets the article rules instead of the chat rules.
++       UA: системний промпт ролі = опис ролі + правила голосу (+ дозволені дії, + додаткове).
++           Роль "writer" отримує правила тексту замість правил розмови."""
++    parts = [ROLES.get(role, ROLES["kermanych"]), ARTICLE_RULES if role == "writer" else VOICE_RULES]
+     if allowed_actions:
+         parts.append("Дозволені тобі дії (інших не пропонуй як уже зроблені): " + "; ".join(allowed_actions) + ".")
+     if extra:
+@@ -91,6 +112,41 @@ def check_reply(text: str, max_words: int = 160) -> list[str]:
+     return issues
+ 
+ 
++# EN: common russianisms and surzhyk -> the Ukrainian word. Only clear cases, to avoid false alarms.
++# UA: поширені русизми й суржик -> українське слово. Лише однозначні випадки, щоб не було хибних тривог.
++RUSSIANISMS = [
++    (r"явля(ється|ються|вся|лася|лися|тися)", "є / був"),
++    (r"прийма(ти|є|ють|в|ла|ли)\s+участь|прийня(в|ла|ли|ти)\s+участь", "брати участь"),
++    (r"на протязі", "протягом"),
++    (r"слідуюч(ий|а|е|і|ого|ому|их|им)", "наступний"),
++    (r"получа(ти|є|ють|ється|ються)|получи(в|ла|ли|ти)", "отримувати / виходити"),
++    (r"міроприємств\w*", "захід"),
++    (r"співпада(є|ють|ти|ла|ли)", "збігається"),
++    (r"в якості", "як"),
++    (r"дякуючи", "завдяки"),
++    (r"заключа(ється|ються)", "полягає"),
++    (r"відноситься до|відносяться до", "стосується / належить до"),
++    (r"прийня(ти|ли|в) міри|вжити міри", "вжити заходів"),
++    (r"сам(ий|а|е|і) (кращ|більш|головн|важлив)\w*", "най... (найкращий, найважливіший)"),
++    (r"вопрос\w*|конечно|вообще|сейчас|спасибо|пожалуйста|кстати", "російське слово"),
++]
++_RUSSIANISM_RE = [(re.compile(r"(?<![\w])(" + pat + r")(?![\w])", re.I), fix) for pat, fix in RUSSIANISMS]
++
++
++def find_russianisms(text: str) -> list[tuple[str, str]]:
++    """EN: [(found, suggestion)] for russianisms in prose (code is skipped).
++       UA: [(знайдене, як краще)] для русизмів у тексті (код пропускається)."""
++    prose = _CODE.sub(" ", text or "")
++    out, seen = [], set()
++    for rx, fix in _RUSSIANISM_RE:
++        for m in rx.finditer(prose):
++            w = m.group(1)
++            if w.lower() not in seen:
++                seen.add(w.lower())
++                out.append((w, fix))
++    return out
++
++
+ def clean_reply(text: str) -> str:
+     """EN: remove what can be removed safely: filler opening/closing, a trailing ESCALATE line, extra blank lines.
+        UA: прибрати те, що можна прибрати безпечно: порожні вступ і завершення, рядок ESCALATE, зайві порожні рядки."""
+diff --git a/dante/webform.py b/dante/webform.py
+index c9e118f..b3eb4c7 100644
+--- a/dante/webform.py
++++ b/dante/webform.py
+@@ -453,11 +453,21 @@ def _best_complete():
+     return complete
+ 
+ 
++def _publicist_chat_module():
++    """EN: the built-in, tested dante.publicist_chat first; the Railway draft only if the built-in cannot load.
++       UA: спершу вбудований і перевірений тестами dante.publicist_chat; чернетка Залізниці — лише якщо він не вантажиться."""
++    try:
++        from dante import publicist_chat
++        return publicist_chat
++    except Exception:
++        return _load_draft("publicist_chat", "publicist_chat")
++
++
+ def publicist_ask(q: str) -> str:
+     if not q:
+         return "Напиши питання Публіцисту."
+     try:
+-        pc = _load_draft("publicist_chat", "publicist_chat")
++        pc = _publicist_chat_module()
+     except Exception as e:
+         return f"Модуль розмови ще з помилкою (будує Залізниця): {type(e).__name__}"
+     if pc is None:
+@@ -482,7 +492,10 @@ def publicist_ask(q: str) -> str:
+     base = _best_complete()
+ 
+     def complete(system: str, user: str) -> str:
+-        # EN: evidence pack goes in front of the conversation. / UA: збірник доказів — перед розмовою.
++        # EN: evidence pack goes in front of the conversation (not in front of a language rewrite).
++        # UA: збірник доказів — перед розмовою (але не перед переписуванням мовою).
++        if system.startswith("Перепиши"):
++            return base(system, user)
+         return base(system, ev[:60000] + "\n\n=== Розмова ===\n" + user)
+     try:
+         return pc.ask(q, complete, D, PUB_HIST, evidence_text=ev)
+@@ -492,7 +505,7 @@ def publicist_ask(q: str) -> str:
+ 
+ def publicist_history() -> list:
+     try:
+-        pc = _load_draft("publicist_chat", "publicist_chat")
++        pc = _publicist_chat_module()
+         if not pc:
+             return []
+         loader = getattr(pc, "load", None) or getattr(pc, "load_history")
+diff --git a/docs/HANDOFF-2026-12-18-publitsyst.md b/docs/HANDOFF-2026-12-18-publitsyst.md
+new file mode 100644
+index 0000000..9a6abf1
+--- /dev/null
++++ b/docs/HANDOFF-2026-12-18-publitsyst.md
+@@ -0,0 +1,64 @@
++# Передача для Claude на робочому ПК: Публіцист на рівні Claude (18.12.2026)
++
++Гілка `claude/publicist-claude-level`, зроблена поверх `claude/voice-and-agentic-loop`. У `main` нічого не злито. Код написав Claude у хмарі на Linux. Пройшло 536 тестів (з них 35 нових для Публіциста), падає лише старий `test_smoke.py::ProtectedContextFileTest`, який падав і до змін. Тести з tkinter на Linux не запускались. На Windows і зі справжніми моделями зміни ще не перевірені, тож це перше завдання для тебе.
++
++## Де відставав Публіцист
++
++| Що | Як було | Як пише Claude |
++|---|---|---|
++| Місця для подачі | Модель одразу писала 4 частини по 5 пропозицій. Повтори ловились лише за назвами в «», посилання ніхто не відкривав. | Спершу список кандидатів, потім перевірка: повтори, закриті місця, чи відкривається сайт. Лише потім опис. |
++| Повнота | Якщо модель пропускала пункт (вимоги, ризики), цього ніхто не помічав. | Кожен із 7 пунктів перевіряється, пропущене дописується один раз, а неповне позначається. |
++| Звіт | Починався одразу з пункту 1. | Починається з 1–3 чесних речень: скільки місць, скільки посилань відкрилось, що треба звірити. |
++| Статті | Текст одразу, Критик перевіряв лише факти, одна доробка. | План перед письмом, механічна перевірка (обсяг за вимогами місця, мова, русизми, перебільшення, цифри, яких немає у фактах), Критик перевіряє і факти, і подачу, до 2 доробок, лишається найкраща версія. |
++| Розмова | Залежала від модуля, який мала збудувати Залізниця (`projects\publicist_chat`). Голосу Данте не було. | Вбудований модуль з тестами: голос `voice.py`, пам'ять ~25 сторінок А4, читання файлів-доказів, позначка вигаданих шляхів, приховування ключів. |
++
++## Що змінено
++
++| Файл | Що робить |
++|---|---|
++| `dante/publicist.py` (новий) | `report()`: план місць у JSON → `check_links()` відкриває кожне посилання → `select_venues()` прибирає повтори, закриті й мертві, тримає по 5 на напрямок → `detail()` пише блоки по 5, пропущені пункти дописує → `rating()` топ-5 з перевіркою номерів → `summary()` підсумок зверху. `write_all()` / `write_article()`: `parse_requirements()` → `plan_article()` → текст → `check_article()` + `critic()` → до 2 доробок → `ensure_checklist()` завжди дописує «Перед подачею перевірити». Модель і перевірку посилань передають ззовні, тож тести без мережі. |
++| `dante/publicist_chat.py` (новий) | Розмова з тим самим інтерфейсом, що й модуль Залізниці: `ask(q, complete, root, hist_path, evidence_text)` і `load(hist_path)`. Модель може попросити файл рядком `[READ: шлях]`; Данте читає лише всередині `C:\DANTE`, файли з ключами не читає, секрети приховує. Шлях, якого немає на диску, позначається у відповіді. Відповідь не українською переписується один раз. |
++| `dante/voice.py` | Нові ролі `publicist` і `writer`; `ARTICLE_RULES` (як пише публічний текст Claude); `find_russianisms()` зі списком однозначних русизмів. `check_reply()` не змінювався. |
++| `dante/daily_agents.py` | `publicist()` і `articles()` спершу йдуть новим шляхом; якщо моделі не дали плану або новий шлях упав, працює старий (`_publicist_legacy`, `_articles_legacy`). Старі `split_report`, `critic_check`, `write_article` і їхні тести не змінювались. |
++| `dante/webform.py` | Розмова з Публіцистом спершу бере вбудований `dante.publicist_chat`; чернетка Залізниці лише запасна. Збірник доказів не підставляється перед переписуванням мовою. |
++| `README.md`, `AI-CONTROL.md` | Опис Публіциста і команда `python -m dante.publicist report` / `articles [N]`. |
++| Тести | `tests/test_publicist.py` (28), `tests/test_publicist_chat.py` (7). |
++
++## Як забрати на ПК
++
++Якщо гілку вже відправлено на GitHub:
++```
++cd C:\DANTE\dante
++git fetch origin
++git checkout claude/publicist-claude-level
++```
++Якщо ні, Микола дасть файл `dante-publicist-claude-level.patch`. Він накладається поверх гілки голосу:
++```
++cd C:\DANTE\dante
++git checkout claude/voice-and-agentic-loop
++git checkout -b claude/publicist-claude-level
++git am C:\шлях\до\dante-publicist-claude-level.patch
++```
++Живий рушій не чіпати, доки не пройде перевірка нижче. Правило «до рушія лише через Інтегратора» діє.
++
++## Що перевірити на Windows (по черзі)
++
++1. Тести: `python -m pytest -q tests dante\test_kermanych_route.py`. Очікувано все зелене, крім можливого старого `ProtectedContextFileTest`.
++2. Посилання: `python -c "from dante.publicist import check_url as c; print(c('https://nlnet.nl'), c('https://nlnet.nl/nema-takoi-storinky'))"`. Очікувано `ok dead`. У хмарі мережа закрита, тож там обидва дали `unknown` (так і задумано: заблоковане не вважається мертвим).
++3. Звіт до і після: збережи старий `outbox\publicist-report.md` як `publicist-report-old.md`, запусти `python -m dante.publicist report` і порівняй: чи є підсумок зверху, 20 пунктів з усіма 7 полями, рядок «Посилання» з позначкою, «Відкинуто», топ-5. Зверни увагу, чи безкоштовні моделі повертають JSON плану; якщо ні, у журналі буде «моделі не дали плану» і спрацює старий звіт.
++4. Статті: `python -m dante.publicist articles 3` (лише 3 перші місця, щоб не витрачати квоти). Відкрий `outbox\publicist-articles\INDEX.md` і 1–2 тексти: шапка «Механічна перевірка», обсяг у межах вимог, блок «Перед подачею перевірити» з позначками `[ПЕРЕВІРИТИ: ...]`.
++5. Розмова у веб-панелі: спитати Публіциста «Що зробила Залізниця за сьогодні?» і «Дай 3 місця для подачі статті про Данте». Перевірити, що відповідь починається з висновку, посилається на справжні файли `outbox\...`, а вигаданий шлях позначено. Стара історія `outbox\publicist-chat.jsonl` має показуватись.
++6. Квоти: новий звіт робить приблизно 7–9 запитів до моделі замість 4–8; кожна стаття — до 7 (план, текст, до 3 перевірок Критика, до 2 доробок). Якщо квот мало, зменш доробки: у `write_article(..., rounds=1)`.
++
++## Що не перевірено
++
++- Справжні моделі: чи безкоштовні моделі дають JSON плану й блоки в заданому форматі (розбір терпить «1. **Куди**:», «- **Вимоги до подачі:**» тощо, але живий вивід може бути іншим).
++- Перевірка посилань на живому інтернеті й на Windows (у хмарі мережа закрита).
++- Чи не відкидає перевірка цифр зайвого: вона позначає цифри від 10 і відсотки, яких немає у фактах (README, AI-CONTROL, останній реліз). Якщо стаття чесно бере цифру з іншого файлу, додай той файл у `publicist.facts()`.
++- Список русизмів невеликий і навмисно обережний; його варто поповнювати з уроків.
++
++## Що далі
++
++1. Ранковий звіт і Майстра так само підключити до `voice.system_prompt(...)` і `voice.check_reply`.
++2. Додати іспит Публіциста в `voice_bench.py`: 10 типових питань автора про просування з механічною оцінкою.
++3. Коли буде безкоштовний пошук (наприклад, SearXNG локально), давати моделі на етапі плану справжні результати пошуку замість пам'яті моделі.
+diff --git a/tests/test_publicist.py b/tests/test_publicist.py
+new file mode 100644
+index 0000000..aab2b01
+--- /dev/null
++++ b/tests/test_publicist.py
+@@ -0,0 +1,317 @@
++# EN: tests for the new Publicist (report: plan -> links -> blocks -> rating; articles: requirements -> checks ->
++#     Critic -> revisions). No network: the model and the link checker are fakes.
++# UA: тести нового Публіциста (звіт: план -> посилання -> блоки -> рейтинг; статті: вимоги -> перевірки ->
++#     Критик -> доробки). Без мережі: модель і перевірка посилань підмінені.
++import json
++import re
++import tempfile
++import unittest
++from pathlib import Path
++from unittest import mock
++
++from dante import daily_agents as da
++from dante import publicist as P
++from dante import voice
++
++FACTS = ("ДАНТЕ — безкоштовний оркестратор для Windows, керує багатьма безкоштовними ШІ. Тестів: 517. "
++         "Статей, публікацій, грантів ПОКИ НЕМАЄ.")
++
++
++def venues():
++    rows = []
++    for reg in range(1, 5):
++        for i in range(6):
++            rows.append({"name": f"Місце {reg}-{i}", "country": "ЄС", "region": reg, "kind": "журнал",
++                         "url": f"https://v{reg}{i}.example.org"})
++    rows[1]["url"] = "https://dead.example.org"           # EN/UA: dead link -> rejected / мертве посилання
++    rows[2]["name"] = "OSCON Europe"                        # EN/UA: closed -> rejected / закрите
++    rows[3]["name"] = "«місце 1-0»"                         # EN/UA: repeat of rows[0] / повтор
++    return rows
++
++
++def fetch(url):
++    return "dead" if "dead" in url else "ok"
++
++
++class FakeModel:
++    """EN: answers by what is asked, not by call order. / UA: відповідає за змістом питання, а не за порядком."""
++
++    def __init__(self, plan=True, drop_once=3):
++        self.plan, self.drop_once, self.calls = plan, drop_once, []
++
++    def __call__(self, system, user, max_tokens=600, avoid="", who=None):
++        self.calls.append(user)
++        if who is not None:
++            who.append("fake")
++        if '"venues"' in user:
++            return json.dumps({"venues": venues()}, ensure_ascii=False) if self.plan else "немає плану"
++        if "Опиши РІВНО ці місця" in user:
++            out = []
++            for n, name in re.findall(r"^(\d+)\. «([^»]+)»", user.split("Для кожного")[0], re.M):
++                n = int(n)
++                out.append(f"## {n}. «{name}» (ЄС)")
++                for key, label in P.FIELDS:
++                    if n == self.drop_once and key == "risks" and "Попередня спроба" not in user:
++                        continue
++                    out.append(f"**{label}:** текст {label.lower()}")
++                    if key == "req":
++                        out.append("2. обсяг 800 слів")   # EN/UA: a wrapped point with a number / перенесений пункт
++            return "Вступ, який треба ігнорувати.\n\n" + "\n".join(out)
++        if '"top"' in user:
++            return json.dumps({"top": [{"n": 2, "why": "найкраще пасує"}, {"n": 99, "why": "нема такого"},
++                                       {"n": 1, "why": "друге"}]}, ensure_ascii=False)
++        return ""
++
++
++class Helpers(unittest.TestCase):
++    def test_norm_name(self):
++        self.assertEqual(P.norm_name("«Hacker  News»"), P.norm_name("hacker news"))
++
++    def test_select_removes_repeats_closed_dead_and_balances(self):
++        rows = venues()
++        links = P.check_links([r["url"] for r in rows], fetch=fetch)
++        chosen, rejected = P.select_venues(rows, links)
++        names = [c["name"] for c in chosen]
++        self.assertEqual(len(chosen), 20)
++        self.assertNotIn("OSCON Europe", names)
++        self.assertNotIn("«місце 1-0»", names)
++        self.assertTrue(all(c["link"] == "ok" for c in chosen))
++        why = dict(rejected)
++        self.assertEqual(why["OSCON Europe"], "відомо, що закрите")
++        self.assertEqual(why["«місце 1-0»"], "повтор")
++        self.assertEqual(why["Місце 1-1"], "посилання не відкрилось")
++        # EN/UA: region 1 lost 3 venues, the rest is filled from other regions; order follows the regions
++        self.assertEqual([c["region"] for c in chosen], sorted(c["region"] for c in chosen))
++
++    def test_parse_blocks_keeps_wrapped_numbered_line_inside_point(self):
++        md = "## 1. «А» (ЄС)\n**Куди:** А\n**Вимоги:** формат\n2. обсяг 800 слів\n## 2. «Б»\n**Куди:** Б\n"
++        it = P.parse_blocks(md)
++        self.assertEqual(sorted(it), [1, 2])
++        self.assertIn("800 слів", it[1]["fields"]["req"])
++        self.assertIn("Що подати", P.missing_fields(it[2]))
++
++    def test_parse_blocks_messy_model_format(self):
++        md = ("Ось блоки:\n**1. «MOSS»** (США)\n1. **Куди**: MOSS\n2. **Що подати**: заявка\n"
++              "- **Вимоги до подачі:** англійська\n- **Чому безкоштовно для України:** без внеску\n"
++              "- **Чому саме там (аналіз):** open-source\n- **Ризики:** конкуренція\n- **Наступний крок:** правила\n"
++              "2. «NLnet» (Нідерланди)\n**Куди:** NLnet\n")
++        it = P.parse_blocks(md)
++        self.assertEqual(sorted(it), [1, 2])
++        self.assertEqual(P.missing_fields(it[1]), [])
++        self.assertEqual(it[2]["fields"], {"where": "NLnet"})
++
++    def test_render_is_one_line_per_point_and_marks_dead_links(self):
++        v = {"name": "А", "country": "ЄС", "url": "https://a.org", "link": "ok"}
++        item = {"fields": {"where": "А, див. https://dead.example.org", "req": "рядок 1\nрядок 2"}}
++        txt = P.render_item(1, v, item, {"https://dead.example.org": "dead"})
++        self.assertIn("[ПОСИЛАННЯ НЕ ВІДКРИЛОСЬ — перевірити]", txt)
++        self.assertIn("рядок 1; рядок 2", txt)
++        self.assertIn("✅ відкривається", txt)
++        self.assertIn("**⚠️ Неповно:**", txt)
++        self.assertEqual([i["n"] for i in da.split_report(txt)], [1])
++
++    def test_check_url_classifies_without_network(self):
++        import urllib.error
++        err = urllib.error.HTTPError("u", 404, "nf", {}, None)
++        with mock.patch("urllib.request.urlopen", side_effect=err):
++            self.assertEqual(P.check_url("https://x.org"), "dead")
++        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
++            self.assertEqual(P.check_url("https://x.org"), "unknown")
++        self.assertEqual(P.check_url("ftp://x"), "unknown")
++
++
++class Report(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.root = Path(self.tmp.name)
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def test_full_report(self):
++        m = FakeModel()
++        st = P.report(say=m, fetch=fetch, root=self.root)
++        txt = (self.root / "outbox" / "publicist-report.md").read_text(encoding="utf-8")
++        self.assertEqual(st["venues"], 20)
++        self.assertEqual(st["incomplete"], 0)                 # EN/UA: the missing point was repaired / дописано
++        self.assertTrue(any("Попередня спроба" in c for c in m.calls))
++        lines = txt.splitlines()
++        self.assertTrue(lines[2].startswith("Знайшов 20 місць"))  # EN/UA: conclusion first / висновок першим
++        self.assertIn("мертвими посиланнями я прибрав", lines[2])
++        items = da.split_report(txt)
++        self.assertEqual([i["n"] for i in items], list(range(1, 21)))
++        self.assertIn("## РЕЙТИНГ топ-5", txt)
++        self.assertIn("1. **Місце 1-4** (№2) — найкраще пасує", txt)
++        self.assertIn("3. **Місце 1-5** (№3) — повний опис", txt)   # EN/UA: №99 dropped, filled / №99 відкинуто
++        self.assertNotIn("Вступ, який треба ігнорувати", txt)
++        self.assertIn("OSCON Europe — відомо, що закрите", txt)
++        self.assertIn("Нічого нікуди не подано", txt)
++
++    def test_no_plan_returns_none_and_daily_falls_back(self):
++        self.assertIsNone(P.report(say=FakeModel(plan=False), fetch=fetch, root=self.root))
++        with mock.patch.object(P, "report", return_value=None), \
++                mock.patch.object(da, "_publicist_legacy") as legacy:
++            da.publicist()
++        legacy.assert_called_once()
++
++    def test_summary_when_nothing_found(self):
++        self.assertIn("жодного місця", P.summary([], {}, []))
++
++
++class Requirements(unittest.TestCase):
++    def test_english_words(self):
++        r = P.parse_requirements("Вимоги: мова англійська, 800 слів")
++        self.assertEqual((r["lang"], r["min_words"], r["max_words"]), ("en", 640, 960))
++
++    def test_range_in_characters(self):
++        r = P.parse_requirements("обсяг 6500–13000 знаків, українською")
++        self.assertEqual((r["lang"], r["min_words"], r["max_words"]), ("uk", 1000, 2000))
++
++    def test_post_default(self):
++        r = P.parse_requirements("Допис у спільноті Reddit r/opensource")
++        self.assertEqual((r["kind"], r["min_words"], r["max_words"]), ("post", 80, 400))
++
++    def test_upper_limit(self):
++        r = P.parse_requirements("Заявка: не більше 500 слів, мова — англійська")
++        self.assertEqual((r["kind"], r["lang"], r["max_words"]), ("application", "en", 500))
++
++
++def article(words=700, extra=""):
++    body = " ".join(["Данте керує безкоштовними моделями"] * (words // 4))
++    return f"# Данте\n\n{body} {extra}\n\nПеред подачею перевірити:\n- дедлайн"
++
++
++class ArticleChecks(unittest.TestCase):
++    REQ = {"lang": "uk", "min_words": 600, "max_words": 1200, "kind": "article"}
++
++    def codes(self, text, req=None):
++        return [c for c, _ in P.check_article(text, req or self.REQ, FACTS)]
++
++    def test_clean_text(self):
++        self.assertEqual(self.codes(article(extra="У проєкті 517 тестів, реліз 2026 року, [ПЕРЕВІРИТИ: 3000 зірок].")),
++                         [])
++
++    def test_invented_numbers(self):
++        issues = P.check_article(article(extra="Уже 1000 користувачів і 95 % задоволених."), self.REQ, FACTS)
++        num = dict(issues)["numbers_not_in_facts"]
++        self.assertIn("1000", num)
++        self.assertIn("95 %", num)
++
++    def test_list_numbering_is_not_a_fact(self):
++        self.assertNotIn("numbers_not_in_facts", self.codes(article(extra="\n12. пункт списку\n")))
++
++    def test_russianisms_hype_title_length(self):
++        t = "Данте являється революційною системою. " * 10
++        c = self.codes(t)
++        for code in ("no_title", "too_short", "russianisms", "hype", "no_checklist"):
++            self.assertIn(code, c)
++
++    def test_language(self):
++        en = {"lang": "en", "min_words": 20, "max_words": 2000, "kind": "article"}
++        self.assertIn("wrong_language", self.codes(article(100), en))
++        self.assertNotIn("wrong_language", self.codes("# Dante\n" + "Dante runs free models. " * 30, en))
++
++    def test_ensure_checklist(self):
++        t = P.ensure_checklist("# А\nтекст [ПЕРЕВІРИТИ: дедлайн]", self.REQ, "Місце А", ["https://x.org"])
++        self.assertIn("**Перед подачею перевірити:**", t)
++        self.assertIn("заповнити [ПЕРЕВІРИТИ: дедлайн]", t)
++        self.assertIn("https://x.org не відкрилось", t)
++        self.assertIn("«Місце А»", t)
++
++
++class WriteArticle(unittest.TestCase):
++    ITEM = {"n": 1, "title": "«Журнал А» (ЄС)", "text": "**Вимоги:** українська, 600–1200 слів"}
++
++    def model(self, drafts, verdicts, plan=True):
++        drafts, verdicts = iter(drafts), iter(verdicts)
++
++        def say(system, user, max_tokens=600, avoid="", who=None):
++            if who is not None:
++                who.append("writer-m")
++            if "Склади план" in user:
++                return json.dumps({"title": "Т", "thesis": "Т", "sections": ["вступ"]}) if plan else "?"
++            if system.startswith("Ти — суворий Критик"):
++                self.assertEqual(avoid, "writer-m")       # EN/UA: the Critic is another model / інша модель
++                return next(verdicts)
++            return next(drafts)
++        return say
++
++    def test_invented_then_fixed(self):
++        say = self.model([article(extra="1000 користувачів"), article()],
++                         ['{"verdict":"fix","unsupported":["1000 користувачів"]}', '{"verdict":"ok","unsupported":[]}'])
++        r = P.write_article(self.ITEM, FACTS, say=say, fetch=fetch)
++        self.assertTrue(r["status"].startswith("✅"), r["status"])
++        self.assertEqual(r["rounds"], 1)
++        self.assertTrue(r["fixed"])
++        self.assertNotIn("1000", r["text"])
++        self.assertIsNotNone(r["plan"])
++
++    def test_worse_revision_is_not_kept(self):
++        good = article(extra="чесно")
++        say = self.model([good, "", ""], ['{"verdict":"fix","unsupported":[],"style":["вода"]}'])
++        r = P.write_article(self.ITEM, FACTS, say=say, fetch=fetch, rounds=1)
++        self.assertIn("чесно", r["text"])
++
++    def test_still_bad_after_rounds_is_marked(self):
++        bad = article(words=100)
++        say = self.model([bad, bad, bad], ['{"verdict":"ok","unsupported":[]}'] * 3)
++        r = P.write_article(self.ITEM, FACTS, say=say, fetch=fetch, rounds=2)
++        self.assertTrue(r["status"].startswith("⚠️ Не за вимогами"), r["status"])
++        self.assertIn("too_short", r["status"])
++        self.assertEqual(r["rounds"], 2)
++
++    def test_unknown_critic(self):
++        say = self.model([article()], ["не json"], plan=False)
++        r = P.write_article(self.ITEM, FACTS, say=say, fetch=fetch, rounds=0)
++        self.assertTrue(r["status"].startswith("⚠️ Критик не дав вердикту"))
++        self.assertIsNone(r["plan"])
++
++    def test_not_written(self):
++        r = P.write_article(self.ITEM, FACTS, say=self.model([""], []), fetch=fetch)
++        self.assertTrue(r["status"].startswith("❌"))
++
++    def test_dead_link_marked_and_listed(self):
++        say = self.model([article(extra="Сайт: https://dead.example.org")], ['{"verdict":"ok","unsupported":[]}'])
++        r = P.write_article(self.ITEM, FACTS, say=say, fetch=fetch, rounds=0)
++        self.assertIn("[ПОСИЛАННЯ НЕ ВІДКРИЛОСЬ — перевірити]", r["text"])
++        self.assertEqual(r["dead_links"], ["https://dead.example.org"])
++
++
++class WriteAll(unittest.TestCase):
++    def test_index_and_files(self):
++        with tempfile.TemporaryDirectory() as d:
++            root = Path(d)
++            (root / "outbox").mkdir()
++            (root / "outbox" / "publicist-report.md").write_text(
++                "# Звіт\n\nПідсумок.\n\n## 1. «А» (ЄС)\n**Вимоги:** 600–1200 слів\n\n## 2. «Б» (США)\n**Вимоги:** -\n",
++                encoding="utf-8")
++
++            def say(system, user, max_tokens=600, avoid="", who=None):
++                if system.startswith("Ти — суворий Критик"):
++                    return '{"verdict":"ok","unsupported":[]}'
++                if "Склади план" in user:
++                    return ""
++                return article()
++            n = P.write_all(say=say, root=root, fetch=fetch, workers=1)
++            self.assertEqual(n, 2)
++            art = root / "outbox" / "publicist-articles"
++            idx = (art / "INDEX.md").read_text(encoding="utf-8")
++            self.assertIn("Готово 2 тексти; без зауважень — 2.", idx)
++            self.assertTrue((art / "01-А-ЄС.md").exists())
++
++
++class Voice(unittest.TestCase):
++    def test_writer_prompt_has_article_rules(self):
++        s = voice.system_prompt("writer")
++        self.assertIn("Перед подачею перевірити", s)
++        self.assertNotIn("Проста відповідь — 1-3 речення", s)
++        self.assertIn("Публіцист", voice.system_prompt("publicist"))
++
++    def test_russianisms_no_false_alarm(self):
++        self.assertEqual(voice.find_russianisms("Той самий файл. Саме так. Брати участь протягом дня."), [])
++        found = dict(voice.find_russianisms("Він приймав участь, на протязі року, в якості автора."))
++        self.assertEqual(set(found), {"приймав участь", "на протязі", "в якості"})
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_publicist_chat.py b/tests/test_publicist_chat.py
+new file mode 100644
+index 0000000..5d8cdb3
+--- /dev/null
++++ b/tests/test_publicist_chat.py
+@@ -0,0 +1,88 @@
++# EN: tests for the built-in Publicist conversation (memory, evidence files, secrets, voice). No network.
++# UA: тести вбудованої розмови з Публіцистом (пам'ять, файли-докази, секрети, голос). Без мережі.
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from dante import publicist_chat as C
++
++
++class Chat(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.root = Path(self.tmp.name) / "DANTE"
++        (self.root / "outbox").mkdir(parents=True)
++        (self.root / "outbox" / "train-report.md").write_text("Прийнято 3 задачі.", encoding="utf-8")
++        (self.root / "keys.txt").write_text("GEMINI_API_KEY=AIza" + "x" * 35, encoding="utf-8")
++        (self.root.parent / "outside.txt").write_text("чуже", encoding="utf-8")
++        self.hist = self.root / "outbox" / "publicist-chat.jsonl"
++
++    def tearDown(self):
++        self.tmp.cleanup()
++
++    def test_read_loop_answers_from_the_file(self):
++        seen, systems = [], []
++
++        def complete(system, user):
++            seen.append(user)
++            systems.append(system)
++            if "ФАЙЛИ, ЯКІ ТИ ПРОСИВ" in user:
++                return "Залізниця прийняла 3 задачі, це видно в outbox/train-report.md.\n\n— модель: gem"
++            return "[READ: outbox/train-report.md]"
++        a = C.ask("Що зробила Залізниця?", complete, self.root, self.hist)
++        self.assertTrue(a.startswith("Залізниця прийняла 3 задачі"))
++        self.assertTrue(a.endswith("— модель: gem"))
++        self.assertIn("Прийнято 3 задачі.", seen[1])
++        self.assertIn("Публіцист Данте", systems[0])
++        self.assertIn("Висновок", systems[0].replace("висновок", "Висновок"))
++
++    def test_files_outside_and_keys_are_refused(self):
++        self.assertIn("поза межами", C.read_file(self.root, "../outside.txt"))
++        self.assertIn("ключами", C.read_file(self.root, "keys.txt"))
++        self.assertIn("файлу немає", C.read_file(self.root, "outbox/none.md"))
++        self.assertEqual(C.read_file(self.root, r"C:\DANTE\outbox\train-report.md"), "Прийнято 3 задачі.")
++
++    def test_secrets_are_masked_in_answer_and_history(self):
++        key = "sk-" + "a" * 30
++        a = C.ask(f"мій ключ {key}, що з ним?", lambda s, u: f"Не показую ключ {key}.", self.root, self.hist)
++        self.assertNotIn(key, a)
++        self.assertNotIn(key, self.hist.read_text(encoding="utf-8"))
++
++    def test_invented_path_is_marked(self):
++        a = C.ask("Де докази?", lambda s, u: "Дивись outbox/train-report.md і outbox/vigadka.md.",
++                  self.root, self.hist)
++        self.assertIn("Файлу «outbox/vigadka.md» на диску немає", a)
++        self.assertNotIn("train-report.md» на диску немає", a)
++
++    def test_memory_and_history(self):
++        self.hist.write_text(json.dumps({"role": "user", "content": "старе питання"}, ensure_ascii=False) + "\n"
++                             + "зламаний рядок\n", encoding="utf-8")
++        got = []
++        C.ask("нове питання", lambda s, u: got.append(u) or "Відповідь.", self.root, self.hist)
++        self.assertIn("Автор: старе питання", got[0])
++        h = C.load(self.hist)
++        self.assertEqual([m["role"] for m in h], ["user", "user", "assistant"])
++        long = [{"role": "user", "text": "х" * 1000}] * 10
++        self.assertLessEqual(len(C.memory(long, limit=3000)), 3100)
++
++    def test_russian_answer_is_rewritten_once(self):
++        calls = []
++
++        def complete(system, user):
++            calls.append(system)
++            if system.startswith("Перепиши"):
++                return "Так, це можна зробити."
++            return "Конечно, это можно сделать сейчас."
++        a = C.ask("Можна?", complete, self.root, self.hist)
++        self.assertEqual(a, "Так, це можна зробити.")
++        self.assertEqual(sum(s.startswith("Перепиши") for s in calls), 1)
++
++    def test_filler_is_cleaned_and_empty_question(self):
++        a = C.ask("Як справи з публікаціями?", lambda s, u: "Звісно, публікацій поки немає.", self.root, self.hist)
++        self.assertEqual(a, "Публікацій поки немає.")
++        self.assertEqual(C.ask("  ", lambda s, u: "x", self.root, self.hist), "Напиши питання Публіцисту.")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+

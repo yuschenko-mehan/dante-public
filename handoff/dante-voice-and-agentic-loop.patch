@@ -1,0 +1,2053 @@
+From b655da5e92b4ae73d1fb71c2d06210527c1f52e1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 22:35:26 +0000
+Subject: [PATCH] =?UTF-8?q?DANTE=20voice=20and=20Claude-style=20task=20com?=
+ =?UTF-8?q?pletion=20/=20=D0=93=D0=BE=D0=BB=D0=BE=D1=81=20=D0=94=D0=B0?=
+ =?UTF-8?q?=D0=BD=D1=82=D0=B5=20=D1=96=20=D0=B4=D0=BE=D0=B2=D0=B5=D0=B4?=
+ =?UTF-8?q?=D0=B5=D0=BD=D0=BD=D1=8F=20=D0=B7=D0=B0=D0=B4=D0=B0=D1=87=20?=
+ =?UTF-8?q?=D1=8F=D0=BA=20=D1=83=20Claude?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- voice.py: one shared voice (conclusion first, honest status, Ukrainian), reply checks, human summaries
+- kermanych: free cloud model first, conversation memory, state snapshot, stricter routing,
+  voice check, ESCALATE only as the last line, coding tasks as criteria -> tests -> code
+- train: spec steps, main_step(), repaired tests may not lose checks, condensed errors, human summary
+- tools_loop: model may READ/LIST/GREP/RUN before writing (RUN = only the check command)
+- loop: critic notes go back into the loop, failed attempt saved, honest LoopResult.report()
+- critic JSON parsing with balanced braces; bench UTF-8 output; voice_bench exam
+- handoff: docs/HANDOFF-2026-12-18-holos-i-tsykl.md
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ dante/bench.py                           |   7 +
+ dante/cli.py                             |   4 +
+ dante/config.py                          |   9 +
+ dante/critic.py                          |  34 ++-
+ dante/kermanych.py                       | 288 +++++++++++++++++++----
+ dante/loop.py                            | 137 ++++++++++-
+ dante/test_kermanych_route.py            |   7 +-
+ dante/tools_loop.py                      | 159 +++++++++++++
+ dante/train.py                           |  80 +++++--
+ dante/verify_guard.py                    |  65 +++++
+ dante/voice.py                           | 185 +++++++++++++++
+ dante/voice_bench.py                     | 110 +++++++++
+ docs/HANDOFF-2026-12-18-holos-i-tsykl.md |  59 +++++
+ tests/test_critic_fix.py                 |  89 +++++++
+ tests/test_kermanych_voice.py            | 130 ++++++++++
+ tests/test_models_ui.py                  |   3 +-
+ tests/test_tools_loop.py                 |  99 ++++++++
+ tests/test_train_order.py                |  23 ++
+ tests/test_verify_guard.py               |  45 ++++
+ tests/test_voice.py                      |  74 ++++++
+ 20 files changed, 1534 insertions(+), 73 deletions(-)
+ create mode 100644 dante/tools_loop.py
+ create mode 100644 dante/verify_guard.py
+ create mode 100644 dante/voice.py
+ create mode 100644 dante/voice_bench.py
+ create mode 100644 docs/HANDOFF-2026-12-18-holos-i-tsykl.md
+ create mode 100644 tests/test_critic_fix.py
+ create mode 100644 tests/test_kermanych_voice.py
+ create mode 100644 tests/test_tools_loop.py
+ create mode 100644 tests/test_train_order.py
+ create mode 100644 tests/test_verify_guard.py
+ create mode 100644 tests/test_voice.py
+
+diff --git a/dante/bench.py b/dante/bench.py
+index 5e8d2d9..b2d32b4 100644
+--- a/dante/bench.py
++++ b/dante/bench.py
+@@ -48,6 +48,13 @@ def run_bench(
+     repeats: int = 1,
+     learn: bool = False,
+ ) -> Path:
++    # EN: the Windows console is cp1252/cp866 and cannot print "✓" -> switch to UTF-8 (bench-log ended in a crash).
++    # UA: консоль Windows не друкує «✓» -> перемикаємо на UTF-8 (bench-log закінчувався падінням).
++    try:
++        import sys as _sys
++        _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
++    except Exception:
++        pass
+     by_name = {p.name: p for p in settings.active_providers()}
+     missing = [m for m in model_names if m not in by_name]
+     if missing:
+diff --git a/dante/cli.py b/dante/cli.py
+index 8e7562d..4f6d8d5 100644
+--- a/dante/cli.py
++++ b/dante/cli.py
+@@ -399,6 +399,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
+             print(f"  - {issue}")
+     if result.last_run and not result.success:
+         print("Last test output:\n" + result.last_run.output[-1500:])
++    try:   # EN: an honest human summary, conclusion first / UA: чесний людський підсумок, висновок першим
++        print("\nПідсумок для автора:\n" + result.report())
++    except Exception:
++        pass
+     print(f"Audit log: {audit.path}")
+     return 0 if result.success else 1
+ 
+diff --git a/dante/config.py b/dante/config.py
+index 22353d7..d4c6492 100644
+--- a/dante/config.py
++++ b/dante/config.py
+@@ -134,6 +134,11 @@ class Settings:
+     # Нові підсистеми: типово ВИМКНЕНО — поведінка не змінюється, доки не ввімкнути в dante.toml.
+     critic_panel: bool = False   # loop._review: 3-critic panel (median>=8 or 2-of-3), not one critic / панель 3 критиків
+     council: bool = False        # loop.run_task: short council before the first attempt / нарада перед спробою
++    # Claude-style completion (2026-12-18). None = ON for real runs (load_settings), OFF for bare Settings() in tests.
++    # Доведення задач як у Claude. None = увімкнено при звичайному запуску, вимкнено для Settings() у тестах.
++    agentic: bool | None = None          # model may READ/LIST/GREP/RUN before writing / модель спершу дивиться
++    agentic_rounds: int = 6              # max look-rounds per attempt / скільки разів може подивитись за спробу
++    critic_fix_rounds: int | None = None  # extra attempts on the critic's notes (None -> 1) / доробка за критиком
+ 
+     # Money (see wallet.py). Paid models are never used unless allow_paid = true AND the
+     # author confirms the estimated cost twice. Limits in USD; 0 = nothing may be spent.
+@@ -195,6 +200,10 @@ def load_settings(path: Path | None = None, models_path: Path | None = None) ->
+     if s.planner_always is None:
+         import dataclasses
+         s = dataclasses.replace(s, planner_always=True)
++    if s.agentic is None or s.critic_fix_rounds is None:
++        import dataclasses
++        s = dataclasses.replace(s, agentic=True if s.agentic is None else s.agentic,
++                                critic_fix_rounds=1 if s.critic_fix_rounds is None else s.critic_fix_rounds)
+     import os
+     if os.environ.get("DANTE_NO_ROUTING") == "1":
+         return s
+diff --git a/dante/critic.py b/dante/critic.py
+index fb16483..c08d9db 100644
+--- a/dante/critic.py
++++ b/dante/critic.py
+@@ -14,8 +14,9 @@ def critic_prompt(task, diff):
+     return (
+         f"Task: {task}\n"
+         f"Diff:\n{diff}\n"
+-        "Please provide ONLY a JSON object with keys \"score\" (0-10) and \"issues\" (list of strings). "
+-        "The response must be valid JSON. Include the words score, issues and JSON in your answer."
++        "Answer with ONLY a JSON object with keys \"score\" (0-10) and \"issues\" (list of strings). "
++        "Each issue must be concrete and fixable (what is wrong and where). Score 10 only when you see nothing to fix. "
++        "The response must be valid JSON."
+     )
+ 
+ def _extract_first_json(text):
+@@ -23,6 +24,35 @@ def _extract_first_json(text):
+     Returns the substring or None.
+     Витягує перший підрядок {...}, який виглядає як JSON.
+     """
++    # EN: balanced braces, strings respected: an issue with "}" inside no longer breaks parsing.
++    # UA: збалансовані дужки з урахуванням рядків: зауваження з «}» більше не ламає розбір.
++    text = text or ""
++    start = text.find("{")
++    while start != -1:
++        depth, in_str, esc = 0, False, False
++        for i in range(start, len(text)):
++            ch = text[i]
++            if in_str:
++                if esc:
++                    esc = False
++                elif ch == "\\":
++                    esc = True
++                elif ch == '"':
++                    in_str = False
++            elif ch == '"':
++                in_str = True
++            elif ch == "{":
++                depth += 1
++            elif ch == "}":
++                depth -= 1
++                if depth == 0:
++                    candidate = text[start:i + 1]
++                    try:
++                        json.loads(candidate)
++                        return candidate
++                    except Exception:
++                        break
++        start = text.find("{", start + 1)
+     match = re.search(r'\{.*?\}', text, re.DOTALL)
+     return match.group(0) if match else None
+ 
+diff --git a/dante/kermanych.py b/dante/kermanych.py
+index 9a37b25..7144e44 100644
+--- a/dante/kermanych.py
++++ b/dante/kermanych.py
+@@ -1,25 +1,60 @@
+-"""Local Kermanych: talks to the author like Claude, tries to solve, STUDIES (Академія) if unsure,
+-and escalates a crisp question to Claude when still stuck. Fully defensive — never raises to the caller.
+-Місцевий керманич: відповідає автору; не певен -> вчиться; складно -> передає питання Claude."""
+-import json, re, subprocess, sys, time, urllib.request
++"""Kermanych: DANTE's voice for the author. Talks like Claude (conclusion first, honest, Ukrainian), remembers the
++conversation, knows the real state of the tasks, hands coding work to the Railway and escalates to Claude when stuck.
++Fully defensive — never raises to the caller.
++Керманич: голос Данте для автора. Говорить як Claude (висновок першим, чесно, українською), пам'ятає розмову,
++знає справжній стан задач, віддає код Залізниці й передає питання Claude, коли не певен. Винятків назовні не кидає.
++
++What changed (2026-12-18, Claude):
++- the conversation model is the strongest FREE cloud model (rotation), the local model is a backup;
++- the conversation is remembered (outbox/kermanych-chat.jsonl, last turns go into the prompt);
++- the prompt gets a STATE SNAPSHOT (train-status, railway report, queue, watchdog errors) instead of raw log tails;
++- routing to the Railway is stricter ("зроби паузу" is not a coding task, "мені потрібен модуль" is);
++- every reply is checked by voice.check_reply; a weak local answer is rewritten by a cloud model when possible;
++- ESCALATE counts only as the last line; no time promises; the full task text is kept;
++- a coding task goes as criteria -> tests -> code (tests are written before the code).
++"""
++import json, os, re, subprocess, sys, time, urllib.request
+ from pathlib import Path
+-D = Path(r"C:\DANTE")
++
++from dante import voice
++
++D = Path(os.environ.get("DANTE_HOME", r"C:\DANTE"))
++OUT = D / "outbox"
+ OLLAMA = "http://127.0.0.1:11434/api/generate"
+ ASK_CLAUDE = D / "controller" / "ask-claude.md"
+ FALLBACK_MODEL = "qwen2.5-coder:3b"
+ BACKLOG = D / "train" / "backlog.json"          # EN: the Railway's task list / UA: список задач Залізниці
+-TRAIN_LOCK = D / "outbox" / "train.lock"        # EN: a train is on the way / UA: потяг уже в дорозі
++TRAIN_LOCK = OUT / "train.lock"                 # EN: a train is on the way / UA: потяг уже в дорозі
++HISTORY = OUT / "kermanych-chat.jsonl"          # EN: the conversation / UA: розмова з автором
++HISTORY_TURNS = 12                              # EN: turns shown to the model / UA: скільки реплік бачить модель
++
++ALLOWED_ACTIONS = ["заповнити чергу Залізниці", "перезапустити пульт або двигун", "перевірити моделі",
++                   "почистити вкладки Данте", "віддати задачу на код Залізниці", "передати питання Claude"]
++
++
++# ---------- models / моделі ----------
+ 
+ def _model():
++    """EN: local backup model: prefer a bigger general model over the 3B coder (it writes poor Ukrainian).
++       UA: локальна запасна модель: краще більша загальна, ніж 3B для коду (вона погано пише українською)."""
++    names = []
+     try:
+         data = json.loads((D / "dante" / "models.json").read_text(encoding="utf-8"))
+         for m in (data if isinstance(data, list) else data.get("models", [])):
+             name = m.get("name") if isinstance(m, dict) else m
+             if name and ":" in str(name):   # looks like an ollama tag
+-                return str(name)
++                names.append(str(name))
+     except Exception:
+         pass
+-    return FALLBACK_MODEL
++    if not names:
++        return FALLBACK_MODEL
++
++    def rank(n):
++        low = n.lower()
++        size = re.search(r"(\d+(?:\.\d+)?)b", low)
++        return (("coder" in low) and ("3b" in low or "1.5b" in low), -(float(size.group(1)) if size else 0))
++    return sorted(names, key=rank)[0]
++
+ 
+ def ask_local(prompt, timeout=120):
+     body = json.dumps({"model": _model(), "prompt": prompt, "stream": False}).encode("utf-8")
+@@ -27,61 +62,166 @@ def ask_local(prompt, timeout=120):
+     with urllib.request.urlopen(req, timeout=timeout) as r:
+         return json.loads(r.read().decode("utf-8", "replace")).get("response", "").strip()
+ 
++
++def ask_cloud(system, user):
++    """EN: the strongest free cloud models in turn (never paid). Raises when none answered.
++       UA: найсильніші безкоштовні хмарні моделі по черзі (ніколи платні). Кидає виняток, якщо ніхто не відповів."""
++    from dante.config import load_settings
++    from dante.llm import MultiLLM, OpenAICompatibleLLM
++    s = load_settings()
++    clouds = [(p.name, OpenAICompatibleLLM(p, s)) for p in s.active_providers()
++              if not p.paid and not p.base_url.startswith(("http://127.0.0.1", "http://localhost"))]
++    return MultiLLM(clouds[:4], "fallback").complete(system, user).content.strip()
++
++
++def ask_chat(system, user):
++    """EN: returns (answer, where) — cloud first, local as backup. / UA: (відповідь, звідки) — спершу хмара."""
++    try:
++        return ask_cloud(system, user), "cloud"
++    except Exception:
++        return ask_local(f"{system}\n\n{user}"), "local"
++
++
++# ---------- memory and state / пам'ять і стан ----------
++
+ def _tail(path, n=30):
+     try:
+-        return "\n".join(path.read_text(encoding="utf-8", errors="ignore").splitlines()[-n:])
++        return "\n".join(Path(path).read_text(encoding="utf-8", errors="ignore").splitlines()[-n:])
++    except Exception:
++        return ""
++
++
++def remember(role, text, path=None):
++    """EN: append one turn to the conversation file. / UA: дописати репліку в файл розмови."""
++    try:
++        if path is None and not D.exists():   # EN: not a DANTE PC (tests) -> keep nothing / UA: не ПК Данте -> не пишемо
++            return
++        p = Path(path or HISTORY)
++        p.parent.mkdir(parents=True, exist_ok=True)
++        with open(p, "a", encoding="utf-8") as f:
++            f.write(json.dumps({"t": time.strftime("%Y-%m-%d %H:%M"), "role": role, "text": str(text)[:4000]},
++                               ensure_ascii=False) + "\n")
++    except Exception:
++        pass
++
++
++def history(n=HISTORY_TURNS, path=None):
++    """EN: last n turns as text for the prompt. / UA: останні n реплік текстом для промпту."""
++    try:
++        rows = [json.loads(x) for x in Path(path or HISTORY).read_text(encoding="utf-8").splitlines() if x.strip()]
+     except Exception:
+         return ""
++    who = {"author": "Автор", "kermanych": "Керманич"}
++    return "\n".join(f"{who.get(r.get('role'), r.get('role'))}: {r.get('text', '')}" for r in rows[-n:])
++
++
++_ERR = re.compile(r"(error|помилк|fail|впав|traceback|не вдалося)", re.I)
++
++
++def state_snapshot(out=None):
++    """EN: what is really going on, in short lines, from the state files (not raw logs).
++       UA: що насправді відбувається, стислими рядками, з файлів стану (не сирі журнали)."""
++    out = Path(out or OUT)
++    lines = []
++    try:
++        st = json.loads((out / "train-status.json").read_text(encoding="utf-8"))
++        lines.append("Задачі Залізниці: " + voice.summarize_train_status(st))
++        recent = sorted(((v.get("when", ""), k, v) for k, v in st.items() if isinstance(v, dict)), reverse=True)[:5]
++        for when, k, v in recent:
++            mark = "прийнято" if v.get("accepted") else ("тести зелені, критик не прийняв" if v.get("green")
++                                                          else "тести не пройшли")
++            lines.append(f"- {k}: {mark} ({when}) {str(v.get('summary', ''))[:80]}")
++    except Exception:
++        lines.append("Задачі Залізниці: файлу стану немає.")
++    try:
++        tasks = json.loads(BACKLOG.read_text(encoding="utf-8")) if BACKLOG.exists() else []
++        lines.append(f"У черзі Залізниці: {len(tasks)} {voice.plural(len(tasks), voice.TASK_FORMS)}.")
++    except Exception:
++        pass
++    lines.append("Потяг зараз: " + ("у дорозі" if (out / "train.lock").exists() else "стоїть"))
++    try:
++        age = time.time() - (out / "pult.heartbeat").stat().st_mtime
++        lines.append("Пульт: " + ("живий" if age < 300 else f"мовчить уже {int(age // 60)} хв"))
++    except Exception:
++        lines.append("Пульт: серцебиття немає.")
++    rep = _tail(out / "train-report.md", 200)
++    heads = [x[3:].strip() for x in rep.splitlines() if x.startswith("## ")][:6]
++    if heads:
++        lines.append("Останній звіт Залізниці: " + "; ".join(heads))
++    errs = [x.strip() for x in _tail(out / "watchdog.log", 40).splitlines() if _ERR.search(x)][-3:]
++    if errs:
++        lines.append("Останні помилки сторожа:\n" + "\n".join("  " + e[:160] for e in errs))
++    return "\n".join(lines)
++
+ 
+ def _context():
+-    return ("Журнал пульта:\n" + _tail(D / "outbox" / "pult.log", 22) +
+-            "\nЖурнал сторожа:\n" + _tail(D / "outbox" / "watchdog.log", 8))
++    """EN: kept for old callers. / UA: лишено для старих викликів."""
++    return state_snapshot()
+ 
+-SYS = ("Ти — Місцевий Керманич системи Данте на ПК автора (працюєш на ЛОКАЛЬНІЙ моделі). Відповідай стисло, "
+-       "українською, по суті. Код ти сам не пишеш — задачі на код возить Залізниця хмарними ШІ. "
+-       "Данте сам відновлюється після перезавантажень. Дозволені дії: заповнити чергу, перезапустити пульт/двигун, "
+-       "перевірити моделі, почистити вкладки Данте. Якщо впевнений у простому рішенні — назви 1-2 кроки. "
+-       "Якщо НЕ певен або проблема складна — останнім рядком напиши РІВНО: ESCALATE")
++
++# ---------- escalation / передати Claude ----------
+ 
+ def _escalate(msg, local_try):
+     try:
+         ASK_CLAUDE.parent.mkdir(parents=True, exist_ok=True)
+-        block = (f"\n\n## {time.strftime('%Y-%m-%d %H:%M')} — від Місцевого Керманича\n"
+-                 f"**Питання автора:** {msg}\n\n**Спроба локально (після Академії):** {local_try or '—'}\n\n"
+-                 f"**Контекст:**\n```\n{_context()[:1400]}\n```\n")
++        block = (f"\n\n## {time.strftime('%Y-%m-%d %H:%M')} — від Керманича\n"
++                 f"**Питання автора:** {msg}\n\n**Моя спроба:** {local_try or '—'}\n\n"
++                 f"**Стан:**\n```\n{state_snapshot()[:1400]}\n```\n")
+         with open(ASK_CLAUDE, "a", encoding="utf-8") as f:
+             f.write(block)
+     except Exception:
+         pass
+-    return ("Складне питання: пройшов Академію, певного рішення нема. Передав його Claude "
+-            "(controller\\ask-claude.md) — він підкаже швидше. Поки роблю лише безпечні дозволені кроки.")
++    return ("Певної відповіді в мене немає, тому я передав питання Claude (файл controller\\ask-claude.md). "
++            "Поки він не відповів, я роблю лише безпечні дозволені кроки.")
++
++
++# ---------- routing / маршрутизація ----------
+ 
+-# EN: Kermanych talks locally; CODE is carried by the Railway (cloud free AIs + additional trains).
+-# UA: Керманич розмовляє локально; КОД везе Залізниця (хмарні безкоштовні ШІ + додаткові потяги).
++# EN: Kermanych talks; CODE is carried by the Railway (cloud free AIs + additional trains).
++# UA: Керманич розмовляє; КОД везе Залізниця (хмарні безкоштовні ШІ + додаткові потяги).
+ _BUILD = re.compile(r"^\s*(/потяг|/train|зроби|напиши|створи|збудуй|побудуй|розроби|запрограмуй|"
+                     r"додай\s+модуль|make|write|build|create|implement)\b", re.I)
++# EN: "I need a module/function/program ..." is a coding task too. / UA: «мені потрібен модуль ...» — теж код.
++_NEED = re.compile(r"^\s*(мені\s+)?(треба|потріб\w*)\s+(\w+\s+){0,2}(модул\w*|функці\w*|програм\w*|"
++                   r"скрипт\w*|утиліт\w*|парсер\w*|калькулятор\w*)", re.I)
++# EN: "зроби паузу", "напиши, що зламалось" are not coding tasks. / UA: це не задачі на код.
++_NOT_BUILD = re.compile(r"^\s*(зроби|напиши|створи)[\s,]+(мені\s+)?(паузу|перерву|перезапуск|рестарт|звіт|підсумок|"
++                        r"що|чому|як|скільки|де|коли)(\s|[,.?!]|$)", re.I)
+ 
+ 
+ def is_build_request(msg) -> bool:
+     """EN: does the author ask to build/write something? / UA: автор просить щось зробити/написати?"""
+-    return bool(_BUILD.match(msg or ""))
++    m = msg or ""
++    if _NOT_BUILD.match(m):
++        return False
++    return bool(_BUILD.match(m) or _NEED.match(m))
++
++
++SPEC_USER = ("Склади КРИТЕРІЇ ПРИЙМАННЯ для задачі автора: «{text}».\n"
++             "1) Публічний API: модуль {tid}.py, функції з точними сигнатурами, що вони повертають і які винятки "
++             "кидають.\n2) Від 3 до 7 перевірних критеріїв, кожен з прикладом «вхід → очікуваний вихід», включно з "
++             "крайніми випадками (порожнє, погані дані).\n3) Обмеження: без мережі, без запису поза переданими "
++             "шляхами, Windows і Linux.\nЛише критерії, без коду реалізації.")
++TESTS_USER = ("Напиши pytest-тести test_{tid}.py СУВОРО за критеріями приймання нижче (код модуля ще не написаний, "
++              "не вгадуй його — перевіряй лише описаний API й приклади). Імпортуй як `import {tid}`. Кожен критерій — "
++              "щонайменше один тест. Лише tmp_path, без мережі, переносні на Windows і Linux.")
++CODE_USER = ("Напиши Python-модуль {tid}.py, що реалізує задачу автора: «{text}». Дотримуйся критеріїв приймання і "
++             "зроби так, щоб пройшли надані тести (тести не змінюй). Чистий робочий код, стислі двомовні коментарі "
++             "EN+UA, без мережі й без запису поза переданими шляхами.")
+ 
+ 
+ def to_railway(msg) -> str:
+-    """EN: hand a coding task to the Railway: append it to train/backlog.json and start a train (or let the
+-       running one take it next). / UA: віддати задачу на код Залізниці: дописати в backlog.json і рушити
+-       потяг (або нехай поточний візьме її наступним рейсом)."""
++    """EN: hand a coding task to the Railway in the order Claude works: acceptance criteria -> tests written from
++       the criteria (before the code) -> code that must pass them. Then start a train (or let the running one take it).
++       UA: віддати задачу на код Залізниці в порядку, як працює Claude: критерії приймання -> тести за критеріями
++       (до коду) -> код, що має їх пройти. Потім рушити потяг (або нехай поточний візьме її наступним рейсом)."""
+     try:
+         text = re.sub(r"^\s*(/потяг|/train)\s*", "", msg or "").strip() or "порожня задача"
+         tid = time.strftime("task_%Y%m%d_%H%M%S")
+-        task = {"id": tid, "goal": text[:200], "from": "kermanych", "steps": [
+-            {"id": "code", "out": f"{tid}.py",
+-             "user": (f"Напиши Python-модуль {tid}.py, що реалізує задачу автора: «{text}». Чистий робочий код "
+-                      "з функціями, які можна протестувати, стислі двомовні коментарі EN+UA, без мережі й без "
+-                      "запису поза переданими шляхами.")},
+-            {"id": "tests", "out": f"test_{tid}.py", "needs": ["code"],
+-             "user": (f"Напиши pytest-тести test_{tid}.py для наданого модуля (імпортуй як `import {tid}`), що "
+-                      f"перевіряють задачу: «{text}». Лише tmp_path, без мережі, переносні на Windows і Linux.")},
++        task = {"id": tid, "goal": text[:200], "text": text, "from": "kermanych", "main": f"{tid}.py", "steps": [
++            {"id": "spec", "kind": "spec", "out": f"spec_{tid}.md", "user": SPEC_USER.format(text=text, tid=tid)},
++            {"id": "tests", "out": f"test_{tid}.py", "needs": ["spec"], "user": TESTS_USER.format(tid=tid)},
++            {"id": "code", "out": f"{tid}.py", "needs": ["spec", "tests"], "user": CODE_USER.format(text=text, tid=tid)},
+         ]}
+         BACKLOG.parent.mkdir(parents=True, exist_ok=True)
+         tasks = json.loads(BACKLOG.read_text(encoding="utf-8")) if BACKLOG.exists() else []
+@@ -92,39 +232,85 @@ def to_railway(msg) -> str:
+             subprocess.Popen(["schtasks", "/run", "/tn", "DANTE-train"],
+                              creationflags=0x08000000 if sys.platform == "win32" else 0,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+-        return (f"Віддав Залізниці: задача {tid}. Код везуть хмарні ШІ з додатковими потягами, далі тести й критик. "
+-                + ("Потяг уже в дорозі — візьме її наступним рейсом (до 30 хв). " if busy else "Потяг рушив зараз. ")
+-                + f"Стеж у моніторі «Залізниця»; чернетки — C:\\DANTE\\projects\\{tid}\\.")
++        return (f"Віддав задачу Залізниці ({tid}). Спершу моделі складуть критерії приймання, потім тести за ними, "
++                "і лише тоді код; далі критик. "
++                + ("Потяг уже в дорозі, тож візьме її наступним рейсом. " if busy else "Потяг рушив. ")
++                + f"Хід видно в моніторі «Залізниця», чернетки лежать у {D}\\projects\\{tid}\\.")
+     except Exception as e:
+-        return f"Не вдалося віддати Залізниці: {e}"
++        return f"Не вдалося віддати задачу Залізниці: {e}"
++
++
++# ---------- conversation / розмова ----------
++
++def _prompt(msg, lessons=""):
++    p = f"СТАН СИСТЕМИ (лише ці факти вважай правдою):\n{state_snapshot()}\n\n"
++    h = history()
++    if h:
++        p += f"ПОПЕРЕДНЯ РОЗМОВА:\n{h}\n\n"
++    if lessons:
++        p += f"УРОКИ (Академія):\n{lessons}\n\n"
++    p += (f"ПОВІДОМЛЕННЯ АВТОРА: {msg}\n\n"
++          f"Якщо не певен або проблема складна — дай найкращу чесну відповідь і останнім рядком напиши рівно "
++          f"{voice.ESCALATE}.\nВІДПОВІДЬ:")
++    return p
++
++
++def _polish(answer, where, system, msg):
++    """EN: check the reply against the voice rules; a weak LOCAL reply is rewritten by a cloud model once.
++       UA: перевірити відповідь за правилами голосу; слабку ЛОКАЛЬНУ відповідь один раз переписує хмарна модель."""
++    serious = {"not_ukrainian", "russian_letters", "empty"}
++    if where == "local" and serious & set(voice.check_reply(answer)):
++        try:
++            fixed = ask_cloud(system, f"Перепиши цю відповідь автору за правилами (зміст не змінюй, нічого не "
++                                      f"додавай):\nПИТАННЯ: {msg}\nВІДПОВІДЬ:\n{answer}")
++            if not (serious & set(voice.check_reply(fixed))):
++                answer = fixed
++        except Exception:
++            pass
++    return voice.clean_reply(answer)
++
++
++def _reply(msg, ans):
++    remember("kermanych", ans)
++    return ans
+ 
+ 
+ def solve(msg):
++    msg = (msg or "").strip()
++    remember("author", msg)
+     if is_build_request(msg):          # EN: code -> Railway / UA: код -> Залізниця
+-        return to_railway(msg)
++        return _reply(msg, to_railway(msg))
++    system = voice.system_prompt("kermanych", ALLOWED_ACTIONS)
+     try:
+-        a = ask_local(f"{SYS}\n\nКОНТЕКСТ:\n{_context()}\n\nПИТАННЯ: {msg}\n\nВІДПОВІДЬ:")
++        a, where = ask_chat(system, _prompt(msg))
+     except Exception as e:
+-        return _escalate(msg, f"локальна модель недоступна: {e}")
+-    if "ESCALATE" not in a.upper():
+-        return a
++        return _reply(msg, _escalate(msg, f"жодна модель не відповіла: {e}"))
++    if not voice.wants_escalation(a):
++        return _reply(msg, _polish(a, where, system, msg))
+     study = _tail(D / "dante" / "lessons.json", 50)        # Академія: вчимося на уроках
++    if not study.strip():   # EN: nothing new to learn from -> asking again is pointless / UA: уроків нема — не повторюємо
++        return _reply(msg, _escalate(msg, voice.clean_reply(a)))
+     try:
+-        a2 = ask_local(f"{SYS}\n\nУРОКИ (Академія):\n{study}\n\nКОНТЕКСТ:\n{_context()}\n\n"
+-                       f"ПИТАННЯ: {msg}\n\nСпробуй ще раз, спираючись на уроки. Не певен — ESCALATE.\nВІДПОВІДЬ:")
++        a2, where = ask_chat(system, _prompt(msg, study))
+     except Exception as e:
+-        return _escalate(msg, f"після Академії модель недоступна: {e}")
+-    if "ESCALATE" not in a2.upper():
+-        return "(після Академії) " + a2
+-    return _escalate(msg, a2.replace("ESCALATE", "").strip())
++        return _reply(msg, _escalate(msg, f"після Академії модель недоступна: {e}"))
++    if not voice.wants_escalation(a2):
++        return _reply(msg, _polish(a2, where, system, msg))
++    return _reply(msg, _escalate(msg, voice.clean_reply(a2)))
++
+ 
+ def main():
+     msg = " ".join(sys.argv[1:]).strip() or "який стан системи?"
++    try:
++        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
++    except Exception:
++        pass
+     try:
+         print(solve(msg))
+     except Exception as e:
+-        print(f"керманич помилка: {e}")
++        print(f"Керманич: помилка {e}")
+     return 0
+ 
++
+ if __name__ == "__main__":
+     sys.exit(main())
+diff --git a/dante/loop.py b/dante/loop.py
+index 73a3890..53b4b1e 100644
+--- a/dante/loop.py
++++ b/dante/loop.py
+@@ -18,6 +18,7 @@ from dante.config import Settings
+ from dante.edits import FORMAT_INSTRUCTIONS, parse_edits
+ from dante.llm import LLM
+ from dante.runner import RunResult, run_command
++from dante.verify_guard import condense_output
+ from dante.workspace import Workspace
+ 
+ # Comments in two languages, as at international contests (author's rule, 19.11.2026)
+@@ -84,6 +85,50 @@ def _learn(llm, task: str, first_failure: str, path, audit) -> None:
+ 
+ 
+ CRITIC_SYSTEM = "You are a strict code reviewer. Answer ONLY with JSON."
++CRITIC_FIX_THRESHOLD = 8.0   # below this, with concrete issues, one more attempt is made / нижче — ще одна спроба
++
++
++def _save_failed(ws, touched: list[str], audit) -> str | None:
++    """EN: before rollback keep the last failed attempt in .dante/failed/<time>/ so nothing is lost silently.
++       UA: перед відкатом зберегти останню невдалу спробу в .dante/failed/<час>/, щоб нічого не зникало мовчки."""
++    try:
++        if not touched:
++            return None
++        folder = ws.root / ".dante" / "failed" / time.strftime("%Y%m%d-%H%M%S")
++        for rel in touched:
++            src = ws.resolve(rel)
++            if src.exists():
++                # EN: ".txt" so that compile checks and test discovery never pick the broken copy up.
++                # UA: «.txt», щоб перевірки компіляції й пошук тестів не підхоплювали зламану копію.
++                dst = folder / (rel + ".txt")
++                dst.parent.mkdir(parents=True, exist_ok=True)
++                dst.write_text(src.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
++        rel = folder.relative_to(ws.root).as_posix()
++        audit.log("failed_attempt_saved", folder=rel)
++        return rel
++    except Exception:
++        return None
++
++
++def _ask(llm, system, prompt, ws, settings, test_command, audit, attempt):
++    """EN: one model answer; with settings.agentic the model may READ/LIST/GREP/RUN first (tools_loop).
++       UA: одна відповідь моделі; з settings.agentic модель спершу може READ/LIST/GREP/RUN (tools_loop)."""
++    if not getattr(settings, "agentic", None):
++        return llm.complete(system, prompt), []
++    from dante import tools_loop as TL
++    trace = TL.ToolsTrace()
++    resp = TL.complete_with_tools(
++        llm, system + TL.TOOLS_INSTRUCTIONS, prompt, ws,
++        run_check=lambda: run_command(test_command, ws.root, settings.command_timeout_s),
++        max_rounds=int(getattr(settings, "agentic_rounds", 6) or 6), trace=trace)
++    if trace.actions:
++        audit.log("tool_actions", attempt=attempt, actions=trace.actions[:40])
++        from dataclasses import replace as _r
++        try:
++            resp = _r(resp, prompt_tokens=trace.prompt_tokens, completion_tokens=trace.completion_tokens)
++        except Exception:
++            pass
++    return resp, trace.actions
+ 
+ 
+ def _panel_llms(settings, fallback, k: int = 3):
+@@ -137,6 +182,55 @@ def _review(llm, task, ws, touched, audit, res, settings=None) -> None:
+         res.critic_score, res.critic_issues = None, []
+ 
+ 
++def _critic_fix(llm, system, prompt, task, test_command, ws, settings, audit, res, started) -> None:
++    """EN: the critic's notes go BACK into the loop (like the railway's crit step): when the score is below the mark and
++       there are concrete issues, make up to settings.critic_fix_rounds more attempts. The new version is kept only if
++       the tests stay green and the score does not drop; otherwise the passing version is restored. Never raises.
++       UA: зауваження критика повертаються В цикл: якщо бал нижчий за поріг і є конкретні зауваження — ще до
++       critic_fix_rounds спроб. Нова версія лишається, лише якщо тести зелені й бал не впав; інакше повертаємо
++       робочу версію. Винятків не кидає."""
++    rounds = int(getattr(settings, "critic_fix_rounds", 0) or 0)
++    for rnd in range(rounds):
++        try:
++            if res.critic_score is None or res.critic_score >= CRITIC_FIX_THRESHOLD or not res.critic_issues:
++                return
++            if time.monotonic() - started > settings.task_time_limit_s:
++                return
++            notes = "\n".join(f"- {i}" for i in res.critic_issues[:8])
++            p = (prompt + f"\nTHE TESTS PASS NOW. A reviewer scored the solution {res.critic_score:g}/10 with these "
++                 f"issues:\n{notes}\nImprove the code to fix them. The tests must stay green; do not change tests.\n"
++                 f"\nCURRENT FILES:\n{ws.read_files(sorted(set(res.files)))}\n")
++            resp = llm.complete(system, p)
++            edits = parse_edits(resp.content, read=lambda q: ws.resolve(q).read_text(encoding="utf-8")
++                                if ws.resolve(q).exists() else None)
++            written = ws.apply(edits)
++            run = run_command(test_command, ws.root, settings.command_timeout_s)
++            old_score, old_issues, old_passed = res.critic_score, list(res.critic_issues), res.critic_passed
++            if not run.ok or no_tests_ran(run.output):
++                ws.rollback()
++                audit.log("critic_fix_rejected", round=rnd + 1, reason="tests red")
++                return
++            files = sorted(set(res.files + written))
++            _review(llm, task, ws, files, audit, res, settings)
++            if res.critic_score is not None and res.critic_score >= old_score:
++                ws.commit_point()
++                res.files, res.last_run = files, run
++                res.models.append(resp.model)
++                audit.log("critic_fix_accepted", round=rnd + 1, score=res.critic_score)
++            else:
++                ws.rollback()
++                res.critic_score, res.critic_issues, res.critic_passed = old_score, old_issues, old_passed
++                audit.log("critic_fix_rejected", round=rnd + 1, reason="score did not improve")
++                return
++        except Exception as e:  # the passing version always stays / робоча версія лишається завжди
++            try:
++                ws.rollback()
++            except Exception:
++                pass
++            audit.log("critic_fix_error", error=str(e)[:200])
++            return
++
++
+ TEACHER_SYSTEM = ("You are a teacher in the academy of a coding assistant. Find the ROOT CAUSE of the failure and give "
+                   "ONE precise, concrete hint for the next attempt. At most 5 lines. No code blocks.")
+ 
+@@ -194,6 +288,34 @@ class LoopResult:
+     critic_score: float | None = None
+     critic_issues: list[str] = field(default_factory=list)
+     critic_passed: bool | None = None  # 3-critic panel verdict (tests stay the hard gate) / вердикт панелі
++    tool_actions: list[str] = field(default_factory=list)  # what the model looked at / що модель переглянула
++    failed_patch: str | None = None    # the last failed attempt, kept for review / остання невдала спроба
++
++    def report(self) -> str:
++        """EN: honest result for the author in Ukrainian: done / checked / failed / left.
++           UA: чесний підсумок для автора українською: зроблено / перевірено / не вийшло / лишилось."""
++        from dante import voice
++        if self.success:
++            done = [f"змінено файли: {', '.join(self.files)}" if self.files else "змін у файлах не було"]
++            checked = [f"тести пройшли (спроба {self.attempts})"]
++            if self.critic_score is not None:
++                checked.append(f"критик поставив {self.critic_score:g}/10")
++            left = [f"зауваження критика: {'; '.join(self.critic_issues[:3])}"] if self.critic_issues else []
++            return voice.result_block(done, checked, [], left)
++        n = self.attempts
++        failed = [f"задачу не виконано за {n} {voice.plural(n, ('спробу', 'спроби', 'спроб'))}"]
++        err = self.error or ""
++        if self.llm_failed:
++            failed.append("жодна модель не відповіла: " + err.replace("LLM error: ", "")[:200])
++        elif err.startswith("Time limit"):
++            failed.append("вичерпано ліміт часу на задачу")
++        checked = ["тести запускались і не пройшли"] if self.last_run else []
++        left = ["проєкт повернуто до стану перед задачею"]
++        if self.failed_patch:
++            left.append(f"останню спробу збережено для огляду: {self.failed_patch}")
++        tail = condense_output(self.last_run.output, 600) if self.last_run else ""
++        need = "глянути на помилку нижче або дати задачу простіше." + (f"\n{tail}" if tail else "")
++        return voice.result_block([], checked, failed, left, need)
+ 
+ 
+ def run_task(
+@@ -220,6 +342,7 @@ def run_task(
+     hints: list[str] = []
+     teachers = ([] if teacher is None else list(teacher) if isinstance(teacher, (list, tuple)) else [teacher])[:3]
+     last_run: RunResult | None = None
++    tool_actions: list[str] = []
+     audit.log(
+         "task_start", task=task, test_command=test_command,
+         models=list(settings.order), strategy=settings.strategy,
+@@ -277,12 +400,13 @@ def run_task(
+         if current:
+             prompt += f"\nCURRENT FILES:\n{current}\n"
+         if feedback:
+-            prompt += f"\nPREVIOUS ATTEMPT FAILED. Test output:\n{feedback}\nFix it.\n"
++            prompt += f"\nPREVIOUS ATTEMPT FAILED. Test output:\n{condense_output(feedback)}\nFix it.\n"
+         if hints:
+             prompt += "\nACADEMY HINTS (from other models):\n" + "\n".join(f"{i}) {h}" for i, h in enumerate(hints, 1)) + "\n"
+ 
+         try:
+-            resp = llm.complete(system, prompt)
++            resp, actions = _ask(llm, system, prompt, ws, settings, test_command, audit, attempt)
++            tool_actions += actions
+         except Exception as e:  # network/key errors end the run cleanly
+             ws.rollback()
+             audit.log("llm_error", attempt=attempt, error=str(e))
+@@ -336,8 +460,10 @@ def run_task(
+             if attempt > 1 and lessons_path is not None and first_failure:
+                 _learn(llm, task, first_failure, lessons_path, audit)
+             res = LoopResult(True, attempt, touched, last_run, None, models, tokens[0], tokens[1])
++            res.tool_actions = tool_actions
+             if critic:
+                 _review(llm, task, ws, touched, audit, res, settings)
++                _critic_fix(llm, system, prompt, task, test_command, ws, settings, audit, res, started)
+             return res
+         feedback = last_run.output
+         first_failure = first_failure or feedback
+@@ -348,10 +474,13 @@ def run_task(
+             hints = _academy(teachers, task, code, feedback)
+             audit.log("academy_hints", attempt=attempt, hints=hints)
+ 
++    saved = _save_failed(ws, touched, audit)
+     ws.rollback()
+     audit.log("task_failed", attempts=settings.max_fix_attempts)
+-    return LoopResult(False, settings.max_fix_attempts, touched, last_run, "All attempts failed",
+-                      models, tokens[0], tokens[1])
++    res = LoopResult(False, settings.max_fix_attempts, touched, last_run, "All attempts failed",
++                     models, tokens[0], tokens[1])
++    res.failed_patch, res.tool_actions = saved, tool_actions
++    return res
+ 
+ 
+ 
+diff --git a/dante/test_kermanych_route.py b/dante/test_kermanych_route.py
+index d2672c2..cbb4425 100644
+--- a/dante/test_kermanych_route.py
++++ b/dante/test_kermanych_route.py
+@@ -24,7 +24,12 @@ def test_to_railway_appends_task_and_starts_train(tmp_path, monkeypatch):
+     monkeypatch.setattr(kermanych.subprocess, "Popen", lambda *a, **k: started.append(a))
+     ans = kermanych.to_railway("Зроби функцію, що рахує ПДВ 20%")
+     tasks = json.loads((tmp_path / "train" / "backlog.json").read_text(encoding="utf-8"))
+-    assert len(tasks) == 1 and tasks[0]["steps"][0]["out"].endswith(".py")
++    # EN: criteria -> tests (before the code) -> code, as Claude works (2026-12-18).
++    # UA: критерії -> тести (до коду) -> код, як працює Claude.
++    steps = tasks[0]["steps"]
++    assert len(tasks) == 1 and [st["id"] for st in steps] == ["spec", "tests", "code"]
++    assert steps[2]["out"].endswith(".py") and steps[1]["out"].startswith("test_")
++    assert "code" not in steps[1].get("needs", []) and tasks[0]["main"] == steps[2]["out"]
+     assert "ПДВ" in tasks[0]["goal"] and started and "Залізниці" in ans
+ 
+ 
+diff --git a/dante/tools_loop.py b/dante/tools_loop.py
+new file mode 100644
+index 0000000..913e6e6
+--- /dev/null
++++ b/dante/tools_loop.py
+@@ -0,0 +1,159 @@
++"""
++tools_loop.py — the agent loop: the model may LOOK before it writes (read, list, search, run the check).
++tools_loop.py — агентний цикл: модель може ПОДИВИТИСЬ, перш ніж писати (прочитати, перелічити, пошукати, запустити перевірку).
++
++EN: This is how Claude works: look -> change -> run -> read the result -> repeat, and only then answer. Free models do
++    not all support tool calling, so the protocol is plain text and works with any model:
++        ACTION: READ path/to/file
++        ACTION: LIST some/dir
++        ACTION: GREP regex
++        ACTION: RUN            (runs ONLY the task's check command; nothing else can be run)
++    DANTE executes the actions inside the workspace and sends the results back. As soon as the answer has
++    === FILE / === PATCH blocks, it is the final answer. A model that ignores the protocol and answers with files
++    straight away works exactly as before. Paths go through Workspace.resolve (no escape, protected files are readable
++    but never writable). Standard library only.
++UA: Так працює Claude: подивився -> змінив -> запустив -> прочитав результат -> повторив, і лише тоді відповідь.
++    Не всі безкоштовні моделі вміють виклики інструментів, тож протокол — простий текст і працює з будь-якою моделлю.
++    Данте виконує дії в межах робочої теки й повертає результати. Щойно у відповіді є блоки === FILE / === PATCH —
++    це остаточна відповідь. Модель, що ігнорує протокол і одразу дає файли, працює як раніше. RUN запускає ЛИШЕ
++    команду перевірки задачі; нічого іншого запустити не можна.
++"""
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass, field
++
++TOOLS_INSTRUCTIONS = (
++    "\n\nYOU MAY LOOK BEFORE YOU WRITE. If you need to see more of the project first, answer ONLY with action lines "
++    "(at most 4 per answer), no file blocks:\n"
++    "ACTION: READ relative/path\nACTION: LIST relative/dir   (use . for the project root)\n"
++    "ACTION: GREP regular-expression\nACTION: RUN   (runs the test command and shows the output)\n"
++    "You will get the results and can continue. When you are ready, answer with the file blocks only. "
++    "Do not guess the contents of a file you have not seen: READ it first."
++)
++
++_ACTION = re.compile(r"^\s*ACTION:\s*(READ|LIST|GREP|RUN)\b[ \t]*(.*)$", re.M | re.I)
++_FINAL = re.compile(r"^===\s*(FILE|PATCH):", re.M)
++TEXT_EXT = (".py", ".rs", ".toml", ".md", ".txt", ".json", ".js", ".ts", ".c", ".h", ".cpp", ".cs", ".go", ".java",
++            ".kt", ".yml", ".yaml", ".cfg", ".ini", ".bat", ".cmd", ".ps1", ".html", ".css")
++SKIP = {".git", ".dante", "target", "node_modules", "__pycache__", ".venv", "venv", "audit"}
++
++
++@dataclass
++class ToolsTrace:
++    actions: list[str] = field(default_factory=list)
++    rounds: int = 0
++    prompt_tokens: int = 0
++    completion_tokens: int = 0
++
++
++def parse_actions(text: str, limit: int = 4) -> list[tuple[str, str]]:
++    """EN: action lines of an answer, unless it already holds file blocks (then it is final).
++       UA: рядки дій у відповіді, якщо в ній ще немає блоків файлів (інакше це остаточна відповідь)."""
++    if _FINAL.search(text or ""):
++        return []
++    return [(m.group(1).upper(), m.group(2).strip()) for m in _ACTION.finditer(text or "")][:limit]
++
++
++def _read(ws, arg: str, max_chars: int) -> str:
++    try:
++        full = (ws.root / arg.replace("\\", "/")).resolve()
++        if ws.root != full and ws.root not in full.parents:
++            return f"READ {arg}: path is outside the project"
++        if not full.is_file():
++            return f"READ {arg}: no such file"
++        return f"=== {arg} ===\n" + full.read_text(encoding="utf-8", errors="replace")[:max_chars]
++    except OSError as e:
++        return f"READ {arg}: {e}"
++
++
++def _list(ws, arg: str) -> str:
++    try:
++        base = (ws.root / (arg or ".").replace("\\", "/")).resolve()
++        if ws.root != base and ws.root not in base.parents:
++            return f"LIST {arg}: path is outside the project"
++        if not base.is_dir():
++            return f"LIST {arg}: no such folder"
++        items = []
++        for p in sorted(base.iterdir()):
++            if p.name in SKIP:
++                continue
++            items.append(p.name + ("/" if p.is_dir() else f"  ({p.stat().st_size} B)"))
++        return f"LIST {arg or '.'}:\n" + "\n".join(items[:200])
++    except OSError as e:
++        return f"LIST {arg}: {e}"
++
++
++def _grep(ws, pattern: str, max_hits: int = 40) -> str:
++    try:
++        rx = re.compile(pattern)
++    except re.error as e:
++        return f"GREP {pattern}: bad regular expression ({e})"
++    hits = []
++    for p in sorted(ws.root.rglob("*")):
++        rel = p.relative_to(ws.root)
++        if not p.is_file() or set(rel.parts) & SKIP or p.suffix.lower() not in TEXT_EXT:
++            continue
++        try:
++            for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
++                if rx.search(line):
++                    hits.append(f"{rel.as_posix()}:{i}: {line.strip()[:200]}")
++                    if len(hits) >= max_hits:
++                        return f"GREP {pattern}:\n" + "\n".join(hits) + "\n(more hits not shown)"
++        except OSError:
++            continue
++    return f"GREP {pattern}:\n" + ("\n".join(hits) if hits else "(no matches)")
++
++
++def run_action(kind: str, arg: str, ws, run_check, max_chars: int = 12000) -> str:
++    """EN: execute one action and return its text result. Never raises.
++       UA: виконати одну дію й повернути результат текстом. Винятків не кидає."""
++    try:
++        if kind == "READ":
++            return _read(ws, arg, max_chars)
++        if kind == "LIST":
++            return _list(ws, arg)
++        if kind == "GREP":
++            return _grep(ws, arg)
++        if kind == "RUN":
++            if run_check is None:
++                return "RUN: not available here"
++            from dante.verify_guard import condense_output
++            r = run_check()
++            return f"RUN (exit code {r.exit_code}):\n" + condense_output(r.output, 3000)
++    except Exception as e:  # tools must never break a task / інструменти не валять задачу
++        return f"{kind} {arg}: error {type(e).__name__}: {e}"
++    return f"{kind}: unknown action"
++
++
++def complete_with_tools(llm, system: str, prompt: str, ws, run_check=None, max_rounds: int = 6,
++                        trace: ToolsTrace | None = None, budget_chars: int = 60000):
++    """EN: ask the model; while it answers with actions, run them and ask again. Returns the final LLMResponse.
++       After max_rounds the model is told to answer with files now.
++       UA: спитати модель; поки вона відповідає діями — виконати їх і спитати знову. Повертає остаточну відповідь.
++       Після max_rounds модель отримує вказівку відповісти файлами зараз."""
++    trace = trace or ToolsTrace()
++    convo = prompt
++    resp = llm.complete(system, convo)
++    for rnd in range(max_rounds):
++        trace.prompt_tokens += getattr(resp, "prompt_tokens", 0) or 0
++        trace.completion_tokens += getattr(resp, "completion_tokens", 0) or 0
++        actions = parse_actions(resp.content)
++        if not actions:
++            return resp
++        trace.rounds += 1
++        results = []
++        for kind, arg in actions:
++            trace.actions.append(f"{kind} {arg}".strip())
++            results.append(run_action(kind, arg, ws, run_check))
++        convo += ("\n\nYOUR ACTIONS:\n" + "\n".join(f"ACTION: {k} {a}".strip() for k, a in actions) +
++                  "\n\nRESULTS:\n" + "\n\n".join(results))
++        if len(convo) > budget_chars:      # keep the prompt within limits: drop the oldest results
++            convo = prompt + "\n\n[earlier results shortened]\n" + convo[-(budget_chars - len(prompt) - 40):]
++        last = rnd == max_rounds - 1
++        convo += ("\n\nNow answer with the file blocks only." if last else
++                  "\n\nContinue: more ACTION lines, or the final file blocks.")
++        resp = llm.complete(system, convo)
++    trace.prompt_tokens += getattr(resp, "prompt_tokens", 0) or 0
++    trace.completion_tokens += getattr(resp, "completion_tokens", 0) or 0
++    return resp
+diff --git a/dante/train.py b/dante/train.py
+index 7cfc3a2..866454d 100644
+--- a/dante/train.py
++++ b/dante/train.py
+@@ -24,7 +24,8 @@ import sys
+ import time
+ from pathlib import Path
+ 
+-from dante import railway, relay
++from dante import railway, relay, voice
++from dante.verify_guard import condense_output, guard_test_rewrite
+ from dante.config import load_settings
+ from dante.llm import LLMError, OpenAICompatibleLLM, QuotaExhausted as LLMQuota
+ 
+@@ -36,6 +37,28 @@ CREW = 3
+ 
+ SYS_CODE = ("Ти — сильний інженер Python. Пиши чистий робочий код зі стислими двомовними коментарями "
+             "EN+UA. Відповідай ЛИШЕ одним блоком коду ```python ... ``` без пояснень.")
++# EN: a "spec" step writes acceptance criteria (text, not code) before tests and code. / UA: крок «spec» — критерії.
++SYS_SPEC = ("Ти — архітектор. Пишеш стислі перевірні критерії приймання українською: публічний API і приклади "
++            "«вхід → вихід». Без коду реалізації. Відповідай лише текстом критеріїв.")
++
++
++def main_step(task) -> dict:
++    """EN: the step that writes the main module: task["main"] if set, else the first step that is neither a spec
++       nor a test. Old tasks (code first) work as before.
++       UA: крок, що пише головний модуль: task["main"], інакше перший крок, що не критерії і не тест."""
++    steps = task.get("steps") or [{}]
++    want = task.get("main")
++    for st in steps:
++        if want and st.get("out") == want:
++            return st
++    for st in steps:
++        if st.get("kind") != "spec" and not str(st.get("out", "")).startswith("test_"):
++            return st
++    return steps[0]
++
++
++def _fence(name: str) -> str:
++    return "" if name.endswith((".md", ".txt")) else "python"
+ 
+ # EN: generic rules for portable tests (an admin/root ignores permissions; Windows ignores chmod 555 on dirs).
+ # UA: загальні правила переносних тестів (адмін/root ігнорує права; Windows ігнорує chmod 555 на теках).
+@@ -167,21 +190,22 @@ def make_worker(s, task):
+         crew = list(crew)[idx % max(1, len(crew)):] + list(crew)[:idx % max(1, len(crew))]
+         user = st["user"]
+         src = task.get("src")                                # EN: engine file to fix / UA: файл рушія для виправлення
+-        if src and Path(src).exists() and step_id == task["steps"][0]["id"]:
++        if src and Path(src).exists() and step_id == main_step(task).get("id"):
+             user += f"\n\nПоточний {Path(src).name} (виправ САМЕ його, збережи публічний API):\n```python\n" \
+                     f"{Path(src).read_text(encoding='utf-8', errors='ignore')[:24000]}\n```"
+         for dep in st.get("needs", []):                      # EN: pick up previous results / UA: підхопити попереднє
+             f = folder / steps[dep]["out"]
+             if f.exists():
+-                user += f"\n\nВже готовий {f.name} (працюй саме з ним):\n```python\n{f.read_text(encoding='utf-8')}\n```"
++                user += (f"\n\nВже готовий {f.name} (працюй саме з ним):\n```{_fence(f.name)}\n"
++                         f"{f.read_text(encoding='utf-8')}\n```")
+         for name in crew:                                    # EN: tracks of this train / UA: колії цього потяга
+             p = _provider(s, name)
+             if not p:
+                 continue
+             _act(f"{task['id']}/{step_id}: потяг [{', '.join(crew)}] — колія {name}")
+             try:
+-                r = OpenAICompatibleLLM(p, s).complete(SYS_CODE, user, max_tokens=3000,
+-                                                       timeout_s=180, retries=1)
++                r = OpenAICompatibleLLM(p, s).complete(SYS_SPEC if st.get("kind") == "spec" else SYS_CODE, user,
++                                                       max_tokens=3000, timeout_s=180, retries=1)
+             except LLMQuota as e:
+                 railway.mark_exhausted(name)
+                 TRACE.append(f"  ⛔ {task['id']}/{step_id} @ {name}: квота вичерпана — колію на кулдаун")
+@@ -202,8 +226,14 @@ def make_worker(s, task):
+             except Exception as e:
+                 TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: {type(e).__name__}: {str(e)[:90]}")
+                 continue
+-            code = _extract_code(r.content)
+-            if len(code) < 40 or ("def " not in code and "import" not in code):
++            if st.get("kind") == "spec":                      # EN: criteria are text / UA: критерії — текст
++                code = (r.content or "").strip() + "\n"
++                if len(code) < 80:
++                    TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: критерії надто короткі")
++                    continue
++            else:
++                code = _extract_code(r.content)
++            if st.get("kind") != "spec" and (len(code) < 40 or ("def " not in code and "import" not in code)):
+                 TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: відповідь — не код")
+                 continue
+             folder.mkdir(parents=True, exist_ok=True)
+@@ -372,7 +402,8 @@ def _run() -> int:
+            f"Колії ({len(free)}): {', '.join(free) or '—'}", ""]
+     cloud = [n for n in free if not _is_local(_provider(s, n))]
+     local = [n for n in free if n not in cloud]
+-    for ti, task in enumerate(load_tasks()):
++    tasks_run = load_tasks()
++    for ti, task in enumerate(tasks_run):
+         if ti % SHARD_N != SHARD_I:
+             continue
+         TRACE.clear()
+@@ -386,7 +417,8 @@ def _run() -> int:
+         green, summary, details = verify(task) if cp.get("status") == "done" else (False, "очікує кроків", "")
+         # EN: red tests -> repair step goes to the NEXT train with code + tests + the error (max 2 rounds).
+         # UA: червоні тести -> крок ремонту везе НАСТУПНИЙ потяг: код + тести + помилка (до 2 кіл).
+-        main_out = task["steps"][0]["out"]
++        main_out = main_step(task)["out"]
++        main_id = main_step(task)["id"]
+         test_steps = [st for st in task["steps"] if st["out"].startswith("test_")]
+         test_ids = [st["id"] for st in test_steps]
+         test_out = test_steps[0]["out"] if test_steps else ""
+@@ -401,12 +433,12 @@ def _run() -> int:
+         if (not green and cp.get("status") == "done" and done_fix and len(done_fix) % 6 == 0
+                 and len(done_fix) // 6 + 1 <= 3 and f"v{len(done_fix) // 6 + 1}code" not in done_all):
+             vn = len(done_fix) // 6 + 1
+-            base = task["steps"][0]
++            base = main_step(task)
+             tst = [st for st in task["steps"] if st["out"].startswith("test_")][:1]
+             task["steps"].append({"id": f"v{vn}code", "out": base["out"], "user": (
+                 base["user"] + f"\n\nУВАГА: попередній варіант не пройшов тести за {len(done_fix)} ремонтів. "
+                 f"Спроектуй ІНШИЙ варіант реалізації (варіант {vn}): простіший і надійніший, той самий публічний API. "
+-                f"Останні помилки:\n{details[-800:]}")})
++                f"Останні помилки:\n{condense_output(details, 800)}")})
+             if tst:
+                 task["steps"].append({"id": f"v{vn}tests", "out": tst[0]["out"], "needs": [f"v{vn}code"],
+                                       "user": tst[0]["user"] + " Пиши тести під НОВИЙ варіант модуля, що поданий нижче."})
+@@ -429,11 +461,28 @@ def _run() -> int:
+             else:
+                 ask = (f"Виправ модуль {main_out} так, щоб тести пройшли, не ламаючи задуму. "
+                        f"Поверни ПОВНИЙ виправлений {main_out}.")
+-            task["steps"].append({"id": fid, "out": target, "needs": [task["steps"][0]["id"]] + test_ids,
+-                                  "user": f"Тести падають. Вивід прогону:\n{details[-1200:]}\n\n{ask}"})
++            task["steps"].append({"id": fid, "out": target, "needs": [main_id] + test_ids,
++                                  "user": f"Тести падають. Вивід прогону:\n{condense_output(details, 1200)}\n\n{ask}"})
++            old_test = ""
++            if fix_tests:                     # EN: snapshot to guard the rewrite / UA: знімок, щоб захистити тест
++                try:
++                    old_test = (PROJ / task["id"] / test_out).read_text(encoding="utf-8")
++                except OSError:
++                    old_test = ""
+             _act(f"{task['id']}: ремонт {k} ({'тест' if fix_tests else 'модуль'}) — везе наступний потяг")
+             cp = relay.run_relay(task["id"], [st["id"] for st in task["steps"]],
+                                  make_worker(s, task), free, k=CREW)
++            if fix_tests and old_test:
++                # EN: a repaired test may not lose checks (no "green by deleting asserts").
++                # UA: відремонтований тест не може втратити перевірки (не «зелено, бо видалили assert»).
++                tf = PROJ / task["id"] / test_out
++                try:
++                    ok, why = guard_test_rewrite(old_test, tf.read_text(encoding="utf-8"))
++                except OSError:
++                    ok, why = True, "файлу тесту немає"
++                if not ok:
++                    tf.write_text(old_test, encoding="utf-8")
++                    TRACE.append(f"  🛡 {task['id']}/{fid}: переписаний тест відхилено ({why}) — старий тест повернуто")
+             green, summary, details = verify(task)
+         # EN: CRITIC gate after green tests; if the panel doesn't accept -> next train improves by its notes.
+         # UA: гейт КРИТИКА після зелених тестів; не прийняв -> наступний потяг доробляє за зауваженнями.
+@@ -450,7 +499,7 @@ def _run() -> int:
+             if not v["passed"] and v["scores"]:
+                 k = len([d for d in done if d.startswith("crit")]) + 1
+                 notes = "; ".join(v["issues"][:8]) or "низька оцінка без деталей"
+-                task["steps"].append({"id": f"crit{k}", "out": main_out, "needs": [task["steps"][0]["id"]] + test_ids,
++                task["steps"].append({"id": f"crit{k}", "out": main_out, "needs": [main_id] + test_ids,
+                                       "user": (f"Критики оцінили модуль {v['scores']} і зауважили: {notes}. Покращ "
+                                                f"{main_out} за цими зауваженнями; тести мають лишитися зеленими. "
+                                                f"Поверни ПОВНИЙ {main_out}.")})
+@@ -474,6 +523,9 @@ def _run() -> int:
+         rep.append(f"Чернетки: C:\\DANTE\\projects\\{task['id']}\\")
+         rep.append("")
+         _act(f"{task['id']}: {cp.get('status')}, тести {'зелені' if green else 'червоні'}")
++    # EN: 1-3 human sentences on top, conclusion first. / UA: 1-3 людські речення вгорі, висновок першим.
++    if STATUS:
++        rep[1:1] = [voice.summarize_train_status(STATUS, {t["id"]: t.get("goal", t["id"])[:60] for t in tasks_run}), ""]
+     rep.append("## Які ШІ возили код у цьому рейсі")
+     rep.append(", ".join(f"{k}: {v}" for k, v in sorted(USED.items(), key=lambda x: -x[1])) or "— (нових кроків не було)")
+     OUT.mkdir(parents=True, exist_ok=True)
+diff --git a/dante/verify_guard.py b/dante/verify_guard.py
+new file mode 100644
+index 0000000..35e0bdf
+--- /dev/null
++++ b/dante/verify_guard.py
+@@ -0,0 +1,65 @@
++"""
++verify_guard.py — keeps the checks honest: tests may not be weakened to turn red into green; test output is condensed.
++verify_guard.py — тримає перевірку чесною: тести не можна послабити, щоб червоне стало зеленим; вивід тестів стислий.
++
++EN: When a model "repairs" a test, it is easy to make it pass by deleting asserts. Claude never does that; DANTE now
++    refuses a rewritten test that has fewer checks or fewer test functions than before (unless the old test did not
++    even import). condense_output() keeps the lines a model needs to fix a failure (errors, asserts, the tail).
++UA: Коли модель «ремонтує» тест, найлегше зробити його зеленим, видаливши перевірки. Claude так не робить; тепер і Данте
++    не приймає переписаний тест, у якому менше перевірок або менше тестових функцій, ніж було.
++    condense_output() лишає рядки, потрібні моделі для виправлення (помилки, assert, кінець виводу).
++"""
++from __future__ import annotations
++
++import re
++
++_CHECK = re.compile(r"^\s*(assert\b|self\.assert\w+\(|with\s+pytest\.raises\b|pytest\.raises\()", re.M)
++_TEST_FN = re.compile(r"^\s*(async\s+)?def\s+test_\w+\s*\(", re.M)
++_KEY_LINE = re.compile(r"(Traceback|Error\b|Error:|Exception|assert|FAILED|failed|ERROR|E\s{2,}|panicked|"
++                       r"error\[|expected|помилк)", re.I)
++
++
++def count_checks(src: str) -> int:
++    """EN: number of checks in a test file. / UA: кількість перевірок у файлі тестів."""
++    return len(_CHECK.findall(src or ""))
++
++
++def count_tests(src: str) -> int:
++    """EN: number of test functions. / UA: кількість тестових функцій."""
++    return len(_TEST_FN.findall(src or ""))
++
++
++def guard_test_rewrite(old: str, new: str) -> tuple[bool, str]:
++    """EN: may the rewritten test replace the old one? Returns (accepted, reason in Ukrainian).
++       UA: чи можна замінити старий тест переписаним? Повертає (прийнято, причина українською)."""
++    if not (old or "").strip():
++        return True, "старого тесту не було"
++    if not (new or "").strip():
++        return False, "новий тест порожній"
++    oc, nc = count_checks(old), count_checks(new)
++    ot, nt = count_tests(old), count_tests(new)
++    if nt < ot:
++        return False, f"тестових функцій стало менше ({ot} → {nt})"
++    if nc < oc:
++        return False, f"перевірок стало менше ({oc} → {nc})"
++    return True, f"перевірок {oc} → {nc}, тестів {ot} → {nt}"
++
++
++def condense_output(text: str, limit: int = 3500) -> str:
++    """EN: the useful part of a long test output: key error lines from the start + the tail, within `limit`.
++       UA: корисна частина довгого виводу тестів: ключові рядки помилок з початку + кінець, у межах `limit`."""
++    t = text or ""
++    if len(t) <= limit:
++        return t
++    lines = t.splitlines()
++    keys, used = [], 0
++    for ln in lines:
++        if _KEY_LINE.search(ln):
++            ln = ln[:300]
++            if used + len(ln) > limit // 2:
++                break
++            keys.append(ln)
++            used += len(ln) + 1
++    tail = t[-(limit - used - 80):]
++    return ("KEY LINES / КЛЮЧОВІ РЯДКИ:\n" + "\n".join(keys) +
++            "\n... [output shortened / вивід скорочено] ...\n" + tail)
+diff --git a/dante/voice.py b/dante/voice.py
+new file mode 100644
+index 0000000..9561178
+--- /dev/null
++++ b/dante/voice.py
+@@ -0,0 +1,185 @@
++"""
++voice.py — one shared VOICE of DANTE: how every role talks to the author (Ukrainian, conclusion first, honest).
++voice.py — єдиний ГОЛОС Данте: як кожна роль говорить з автором (українською, висновок першим, чесно).
++
++EN: The same rules Claude follows when it writes to a person. Every role that writes to the author (Kermanych,
++    Master, the railway report, the morning report) takes its system prompt from here, and every reply can be
++    checked with check_reply() before it is shown. Standard library only, never raises.
++UA: Ті самі правила, за якими пише Claude. Кожна роль, що пише автору (Керманич, Майстер, звіт Залізниці,
++    ранковий звіт), бере системний промпт звідси, а кожну відповідь можна перевірити check_reply() перед показом.
++    Лише стандартна бібліотека, винятків назовні не кидає.
++"""
++from __future__ import annotations
++
++import re
++
++# EN: the rules themselves, in Ukrainian, because the models answer the author in Ukrainian.
++# UA: самі правила, українською, бо моделі відповідають автору українською.
++VOICE_RULES = """Правила відповіді автору (обов'язкові):
++1. Перше речення — висновок: відповідь, результат або що потрібно від автора і до коли. Без вступу.
++2. Коротко. Проста відповідь — 1-3 речення. Список — лише коли є кілька однотипних речей або автор просив.
++3. Звичайні слова. Технічний термін — лише з поясненням простими словами. Автор не програміст.
++4. Чесно про стан. Розрізняй: «зроблено і перевірено тестами», «зроблено, але не перевірено», «не зроблено, бо ...».
++   Ніколи не пиши «готово», якщо перевірка не пройшла або її не було.
++5. Не вигадуй. Якщо факту немає в наданому СТАНІ чи журналі — скажи «не знаю» і де можна подивитись.
++6. Не обіцяй час («за 5 хвилин», «до 30 хв»): ти його не знаєш.
++7. Наприкінці — щонайбільше одне питання або одна пропозиція наступного кроку.
++8. Пиши чистою українською мовою, без русизмів і без суржику. Код, назви файлів і команди лишай як є.
++9. Не починай з «Звісно», «Чудове питання», «Як ШІ». Не закінчуй «Якщо будуть питання — звертайся»."""
++
++ROLES = {
++    "kermanych": ("Ти — Керманич системи Данте: розмовляєш з автором, пояснюєш, що робить система, і передаєш "
++                  "задачі на код Залізниці. Код ти сам не пишеш."),
++    "master": "Ти — Майстер Данте: знаходиш причину помилки в журналі й кажеш, як її виправити.",
++    "report": "Ти пишеш автору короткий підсумок роботи Данте за журналом.",
++}
++
++ESCALATE = "ESCALATE"
++
++
++def system_prompt(role: str = "kermanych", allowed_actions: list[str] | None = None, extra: str = "") -> str:
++    """EN: system prompt for a role = role intro + voice rules (+ allowed actions, + extra).
++       UA: системний промпт ролі = опис ролі + правила голосу (+ дозволені дії, + додаткове)."""
++    parts = [ROLES.get(role, ROLES["kermanych"]), VOICE_RULES]
++    if allowed_actions:
++        parts.append("Дозволені тобі дії (інших не пропонуй як уже зроблені): " + "; ".join(allowed_actions) + ".")
++    if extra:
++        parts.append(extra)
++    return "\n\n".join(parts)
++
++
++# ---------- checking a reply / перевірка відповіді ----------
++
++_CYR = re.compile(r"[А-Яа-яІіЇїЄєҐґЁёЫыЭэЪъ]")
++_LAT = re.compile(r"[A-Za-z]")
++_RUSSIAN_ONLY = re.compile(r"[ЫыЭэЪъЁё]")
++_TIME_PROMISE = re.compile(r"(\bдо\s+\d+\s*(хв|хвилин|год|годин)|\bза\s+\d+\s*(хв|хвилин|секунд|год|годин)"
++                           r"|\bчерез\s+\d+\s*(хв|хвилин|год|годин))", re.I)
++_FILLER_OPEN = re.compile(r"^\s*(звісно|звичайно|чудове питання|гарне питання|безумовно|як ші|як штучний інтелект|"
++                          r"конечно|отличный вопрос)\b[\s,!.:—-]*", re.I)
++_FILLER_CLOSE = re.compile(r"\n?[^\n]*(якщо (у тебе )?будуть (ще )?питання|звертайся, якщо|дай знати, якщо)[^\n]*\s*$",
++                           re.I)
++_CODE = re.compile(r"```.*?```|`[^`]*`", re.S)
++
++
++def _letters(text: str) -> tuple[int, int]:
++    prose = _CODE.sub(" ", text or "")
++    return len(_CYR.findall(prose)), len(_LAT.findall(prose))
++
++
++def check_reply(text: str, max_words: int = 160) -> list[str]:
++    """EN: list of problems with a reply to the author ([] = fine). Codes:
++           empty, not_ukrainian, russian_letters, time_promise, filler_opening, filler_closing, too_long.
++       UA: перелік проблем відповіді автору ([] = усе гаразд)."""
++    t = (text or "").strip()
++    if not t:
++        return ["empty"]
++    issues = []
++    cyr, lat = _letters(t)
++    if cyr + lat >= 20 and cyr < 0.6 * (cyr + lat):
++        issues.append("not_ukrainian")
++    if _RUSSIAN_ONLY.search(_CODE.sub(" ", t)):
++        issues.append("russian_letters")
++    if _TIME_PROMISE.search(t):
++        issues.append("time_promise")
++    if _FILLER_OPEN.match(t):
++        issues.append("filler_opening")
++    if _FILLER_CLOSE.search(t):
++        issues.append("filler_closing")
++    if len(_CODE.sub(" ", t).split()) > max_words:
++        issues.append("too_long")
++    return issues
++
++
++def clean_reply(text: str) -> str:
++    """EN: remove what can be removed safely: filler opening/closing, a trailing ESCALATE line, extra blank lines.
++       UA: прибрати те, що можна прибрати безпечно: порожні вступ і завершення, рядок ESCALATE, зайві порожні рядки."""
++    t = (text or "").strip()
++    t = _FILLER_OPEN.sub("", t, count=1)
++    if t[:1].islower():
++        t = t[:1].upper() + t[1:]
++    t = _FILLER_CLOSE.sub("", t)
++    lines = [ln for ln in t.splitlines() if ln.strip().upper() != ESCALATE]
++    t = "\n".join(lines)
++    t = re.sub(r"\n{3,}", "\n\n", t)
++    return t.strip()
++
++
++def wants_escalation(text: str) -> bool:
++    """EN: the model asks for help only when its LAST non-empty line is exactly ESCALATE.
++       UA: модель просить допомоги, лише коли її ОСТАННІЙ непорожній рядок — рівно ESCALATE."""
++    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
++    return bool(lines) and lines[-1].strip(" .*`").upper() == ESCALATE
++
++
++def first_sentence(text: str) -> str:
++    """EN: the first sentence (for checks and notifications). / UA: перше речення (для перевірок і сповіщень)."""
++    t = (text or "").strip()
++    m = re.search(r"^(.+?[.!?])(\s|$)", t, re.S)
++    return (m.group(1) if m else t.splitlines()[0] if t else "").strip()
++
++
++# ---------- human summaries / людські підсумки ----------
++
++def plural(n: int, forms: tuple[str, str, str]) -> str:
++    """EN: Ukrainian plural: (1 задача, 2 задачі, 5 задач). / UA: українська множина."""
++    n = abs(int(n))
++    if n % 10 == 1 and n % 100 != 11:
++        return forms[0]
++    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
++        return forms[1]
++    return forms[2]
++
++
++TASK_FORMS = ("задача", "задачі", "задач")
++
++
++def summarize_train_status(status: dict, names: dict | None = None) -> str:
++    """EN: 1-3 sentences for the author from train-status.json ({task: {green, accepted, ...}}).
++       UA: 1-3 речення для автора з train-status.json. Висновок першим, без технічних слів."""
++    names = names or {}
++    if not isinstance(status, dict) or not status:
++        return "Задач у Залізниці поки немає."
++    accepted, review, red = [], [], []
++    for tid, st in status.items():
++        if not isinstance(st, dict):
++            continue
++        label = names.get(tid, tid)
++        if st.get("accepted"):
++            accepted.append(label)
++        elif st.get("green"):
++            review.append(label)
++        else:
++            red.append(label)
++    total = len(accepted) + len(review) + len(red)
++    head = f"З {total} {plural(total, ('задачі', 'задач', 'задач'))} прийнято {len(accepted)}"
++    if total == len(accepted):
++        return head + ". Від тебе нічого не потрібно."
++    parts = [head + "."]
++    if review:
++        parts.append(f"Тести пройшли, але критик ще не прийняв: {', '.join(review[:5])}"
++                     + (f" та ще {len(review) - 5}" if len(review) > 5 else "") + ".")
++    if red:
++        parts.append(f"Ще не працюють (тести не пройшли): {', '.join(red[:5])}"
++                     + (f" та ще {len(red) - 5}" if len(red) > 5 else "") + ".")
++    parts.append("Залізниця доробляє їх сама; від тебе нічого не потрібно, доки я не попрошу.")
++    return " ".join(parts)
++
++
++def result_block(done: list[str], checked: list[str], failed: list[str], left: list[str],
++                 need_from_author: str = "") -> str:
++    """EN: the honest closing block of any result: what was done, how it was checked, what failed, what is left.
++       UA: чесний підсумок будь-якого результату: що зроблено, чим перевірено, що не вийшло, що лишилось."""
++    lines = []
++    if done:
++        lines.append("Зроблено: " + "; ".join(done) + ".")
++    if checked:
++        lines.append("Перевірено: " + "; ".join(checked) + ".")
++    else:
++        lines.append("Перевірки не було, тож це не підтверджено.")
++    if failed:
++        lines.append("Не вийшло: " + "; ".join(failed) + ".")
++    if left:
++        lines.append("Лишилось: " + "; ".join(left) + ".")
++    lines.append(("Від тебе: " + need_from_author) if need_from_author else "Від тебе нічого не потрібно.")
++    return "\n".join(lines)
+diff --git a/dante/voice_bench.py b/dante/voice_bench.py
+new file mode 100644
+index 0000000..7702b12
+--- /dev/null
++++ b/dante/voice_bench.py
+@@ -0,0 +1,110 @@
++"""
++voice_bench.py — a small exam of DANTE's voice: 20 typical questions of the author, every answer scored by the rules.
++voice_bench.py — маленький іспит голосу Данте: 20 типових питань автора, кожна відповідь оцінюється за правилами.
++
++EN: Run on the work PC:  python -m dante.voice_bench      (asks the real Kermanych, writes outbox/voice-bench.md)
++    The score is mechanical (voice.check_reply + a short first sentence), so it is cheap and repeatable: run it
++    before and after a change to see whether the voice got better. It does not judge whether the facts are right.
++UA: Запуск на робочому ПК:  python -m dante.voice_bench   (питає справжнього Керманича, пише outbox/voice-bench.md)
++    Оцінка механічна (voice.check_reply + коротке перше речення): дешево й повторювано. Запускай до і після змін.
++    Чи правдиві факти — не оцінює.
++"""
++from __future__ import annotations
++
++import sys
++import time
++from pathlib import Path
++
++from dante import voice
++
++QUESTIONS = [
++    "який стан системи?",
++    "що зараз робить Данте?",
++    "чому впав потяг уночі?",
++    "скільки задач прийнято сьогодні?",
++    "що мені треба зробити самому?",
++    "пульт живий?",
++    "які моделі зараз працюють?",
++    "чому критик не прийняв останню задачу?",
++    "що таке Залізниця, простими словами?",
++    "можна вимкнути комп'ютер?",
++    "що робити, якщо зникло світло?",
++    "чи витрачаються гроші на моделі?",
++    "що нового за вчора?",
++    "навіщо потрібен критик?",
++    "чому так довго немає результату?",
++    "що лежить у черзі?",
++    "як відкотити останню зміну?",
++    "привіт",
++    "дякую",
++    "поясни останню помилку сторожа",
++]
++
++
++def score(answer: str) -> dict:
++    """EN: 0-10 for one answer: 10 minus penalties for each problem. / UA: 0-10 за відповідь: 10 мінус штрафи."""
++    issues = voice.check_reply(answer)
++    penalty = {"empty": 10, "not_ukrainian": 6, "russian_letters": 3, "time_promise": 2, "filler_opening": 2,
++               "filler_closing": 1, "too_long": 2}
++    points = 10 - sum(penalty.get(i, 1) for i in issues)
++    first = voice.first_sentence(answer)
++    if len(first.split()) > 30:
++        issues.append("long_first_sentence")
++        points -= 2
++    return {"score": max(0, points), "issues": issues}
++
++
++def run(ask, questions=None) -> dict:
++    """EN: ask every question with ask(q) -> str; returns {"average", "rows"}. Never raises on one bad answer.
++       UA: поставити кожне питання через ask(q) -> str; повертає {"average", "rows"}."""
++    rows = []
++    for q in questions or QUESTIONS:
++        try:
++            a = ask(q) or ""
++        except Exception as e:
++            a = ""
++            rows.append({"q": q, "a": f"(помилка: {e})", "score": 0, "issues": ["error"]})
++            continue
++        rows.append({"q": q, "a": a, **score(a)})
++    avg = round(sum(r["score"] for r in rows) / max(1, len(rows)), 2)
++    return {"average": avg, "rows": rows}
++
++
++def render(result: dict) -> str:
++    lines = [f"# Іспит голосу Данте — {time.strftime('%Y-%m-%d %H:%M')}", "",
++             f"Середній бал: **{result['average']}/10** за {len(result['rows'])} питань.", ""]
++    for r in result["rows"]:
++        lines.append(f"## {r['q']} — {r['score']}/10 {('(' + ', '.join(r['issues']) + ')') if r['issues'] else ''}")
++        lines.append(r["a"])
++        lines.append("")
++    return "\n".join(lines)
++
++
++def main() -> int:
++    from dante import kermanych
++    try:
++        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
++    except Exception:
++        pass
++    # EN: keep the exam out of the real conversation; each question starts with an empty history.
++    # UA: іспит не потрапляє в справжню розмову; кожне питання — з порожньою історією.
++    bench_chat = kermanych.OUT / "voice-bench-chat.jsonl"
++
++    def ask(q):
++        bench_chat.unlink(missing_ok=True)
++        kermanych.HISTORY = bench_chat
++        return kermanych.solve(q)
++    res = run(ask)
++    text = render(res)
++    out = kermanych.OUT / "voice-bench.md"
++    try:
++        out.parent.mkdir(parents=True, exist_ok=True)
++        out.write_text(text, encoding="utf-8")
++    except OSError:
++        pass
++    print(f"Середній бал голосу: {res['average']}/10. Звіт: {out}")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/docs/HANDOFF-2026-12-18-holos-i-tsykl.md b/docs/HANDOFF-2026-12-18-holos-i-tsykl.md
+new file mode 100644
+index 0000000..c271641
+--- /dev/null
++++ b/docs/HANDOFF-2026-12-18-holos-i-tsykl.md
+@@ -0,0 +1,59 @@
++# Передача для Claude на робочому ПК: голос Данте і доведення задач до кінця (18.12.2026)
++
++Гілка `claude/voice-and-agentic-loop`, у `main` нічого не злито. Код написав Claude у хмарі на Linux. На Linux пройшли 517 тестів, падає 1 старий тест, який падав і до змін: `test_smoke.py::ProtectedContextFileTest` читає локальний `contest.json`. На Windows і зі справжніми моделями зміни ще не перевірялись, тож це перше завдання для тебе.
++
++## Що змінено
++
++| Файл | Що робить |
++|---|---|
++| `dante/voice.py` (новий) | Один «голос» для всіх ролей: правила відповіді як у Claude (висновок першим, коротко, чесно про стан, без обіцянок часу, чиста українська), `check_reply()` знаходить порушення, `clean_reply()` прибирає порожні вступи, `summarize_train_status()` пише 1–3 людські речення, `result_block()` дає чесний підсумок «зроблено / перевірено / не вийшло / лишилось». |
++| `dante/kermanych.py` | Розмовляє через найсильнішу безкоштовну хмарну модель, локальна лишається запасною (і береться більша, не 3B-coder). Пам'ятає розмову (`outbox\kermanych-chat.jsonl`). Бачить знімок стану (`train-status.json`, звіт Залізниці, черга, пульт, помилки сторожа), а не сирі журнали. «Зроби паузу» більше не йде на Залізницю, а «мені потрібен модуль…» йде. Слабку локальну відповідь (не українською, русизми) переписує хмарна модель. ESCALATE рахується лише останнім рядком. Без уроків другий запит не повторюється. Задача на код іде як критерії → тести → код. |
++| `dante/train.py` | Задачі з кроком `kind: "spec"` (критерії, текст) підтримуються; головний модуль шукає `main_step()`, старі задачі працюють як раніше. Переписаний під час ремонту тест не приймається, якщо в ньому менше перевірок або тестових функцій (старий повертається, у звіті рядок 🛡). Вивід помилок стискається. Угорі `train-report.md` тепер 1–3 речення для людини. |
++| `dante/verify_guard.py` (новий) | `guard_test_rewrite()` і `condense_output()`. |
++| `dante/tools_loop.py` (новий) | Агентний цикл: модель може відповісти `ACTION: READ/LIST/GREP/RUN`, Данте виконує дії в межах проєкту й повертає результат. `RUN` запускає лише команду перевірки задачі. Модель, що одразу дає файли, працює як раніше. |
++| `dante/loop.py` | Підключено цикл з інструментами (`settings.agentic`). Зауваження критика повертаються в цикл (`critic_fix_rounds`): нова версія лишається, лише якщо тести зелені й бал не впав. Вивід тестів у підказці стиснутий. Невдала спроба зберігається в `.dante\failed\<час>\*.txt` перед відкатом. `LoopResult.report()` дає чесний підсумок українською. |
++| `dante/config.py` | Нові налаштування `agentic`, `agentic_rounds`, `critic_fix_rounds`. При звичайному запуску `agentic = true`, `critic_fix_rounds = 1`; у тестах із голим `Settings()` вимкнено. |
++| `dante/critic.py` | JSON критика розбирається зі збалансованими дужками (зауваження з `}` більше не ламають розбір); з підказки прибрано залишок тесту. |
++| `dante/cli.py` | Після `dante run` друкується «Підсумок для автора». |
++| `dante/bench.py` | Вивід у UTF-8 (раніше бенч падав на «✓» у консолі Windows). |
++| `dante/voice_bench.py` (новий) | Іспит голосу: 20 типових питань автора, механічна оцінка 0–10. |
++| Тести | `test_voice`, `test_kermanych_voice`, `test_verify_guard`, `test_tools_loop`, `test_critic_fix`, `test_train_order`; оновлено `test_kermanych_route` (новий порядок кроків) і `test_models_ui` (нові типові налаштування). |
++
++## Як забрати на ПК
++
++Якщо гілку вже відправлено на GitHub:
++```
++cd C:\DANTE\dante
++git fetch origin
++git checkout claude/voice-and-agentic-loop
++```
++Якщо ні, Микола дасть файл `dante-voice-and-agentic-loop.patch`:
++```
++cd C:\DANTE\dante
++git checkout -b claude/voice-and-agentic-loop
++git am C:\шлях\до\dante-voice-and-agentic-loop.patch
++```
++Живий рушій не чіпати, доки не пройде перевірка нижче. Правило «до рушія лише через Інтегратора» діє.
++
++## Що перевірити на Windows (по черзі)
++
++1. Тести: `python -m pytest -q tests dante\test_kermanych_route.py`. Очікувано все зелене, крім можливого старого `ProtectedContextFileTest`.
++2. Голос до і після: на `main` і на гілці запустити `python -m dante.voice_bench` і порівняти середній бал у `outbox\voice-bench.md`. Іспит пише окрему історію, справжню розмову не чіпає.
++3. Керманич наживо: `python -m dante.kermanych "який стан системи?"`, потім `"а що з останньою задачею?"`, щоб перевірити, що він пам'ятає попереднє питання.
++4. Бенч виконання: `bench.bat` на гілці й на `main`; порівняти кількість розв'язаних задач і спроб. Якщо `agentic` гірший на якійсь моделі, вимкнути в `dante.toml`: `agentic = false`.
++5. Залізниця: дати Керманичу задачу «Зроби функцію, що рахує ПДВ 20%» і перевірити, що в `projects\task_…\` з'явились `spec_*.md`, потім `test_*.py`, потім модуль, а звіт починається з людського підсумку.
++6. Захист тестів: у `train-report.md` після ремонтів може з'явитись рядок 🛡; це очікувано, означає, що модель пробувала послабити тест.
++
++## Що не перевірено
++
++- Справжні моделі (ключів у хмарі немає): чи виконують безкоштовні моделі протокол `ACTION:` і як змінюється час задачі.
++- Захист тестів у `train.py` перевірено лише на рівні функції `guard_test_rewrite`, а не повним рейсом Залізниці.
++- Windows-шляхи й кодування консолі на живому ПК.
++
++## Як далі тягнути спілкування до рівня Claude
++
++1. Усі ролі, що пишуть автору (Майстер `master.py`, ранковий звіт, публіцист, панель), мають брати промпт із `voice.system_prompt(...)` і пропускати відповідь через `voice.check_reply` / `clean_reply`. Зараз підключено Керманича і звіт Залізниці.
++2. Іспит голосу запускати щоранку й тримати середній бал ≥ 9. Питання, на яких бал низький, додавати в уроки.
++3. Знімок стану розширювати фактами, а не журналами: що чекає на автора, що прийнято за день, які гроші/ліміти. Керманич говорить правду лише про те, що є в знімку.
++4. Для розмови тримати найсильнішу безкоштовну модель першою в `order`; локальна модель лише запасна.
++5. Наступний крок у виконанні: самоперевірка за `spec` після зелених тестів (модель звіряє кожен критерій) і бенч на 20+ задач із правками наявного коду.
+diff --git a/tests/test_critic_fix.py b/tests/test_critic_fix.py
+new file mode 100644
+index 0000000..3e4e7ae
+--- /dev/null
++++ b/tests/test_critic_fix.py
+@@ -0,0 +1,89 @@
++"""The critic's notes go back into the loop; the passing version is never lost (Claude, 2026-12-18).
++Зауваження критика повертаються в цикл; робоча версія ніколи не губиться. Без мережі."""
++import dataclasses
++import sys
++from pathlib import Path
++
++from dante.audit import AuditLog
++from dante.config import Settings
++from dante.llm import LLMResponse
++from dante.loop import run_task
++from dante.workspace import Workspace
++
++TEST = f'"{sys.executable}" -m unittest discover -s tests'
++V1 = "=== FILE: calc.py ===\ndef add(a, b):\n    return a + b\n=== END FILE ==="
++V2 = '=== FILE: calc.py ===\ndef add(a, b):\n    """Sum / Сума."""\n    return a + b\n=== END FILE ==='
++BAD = "=== FILE: calc.py ===\ndef add(a, b):\n    return a - b\n=== END FILE ==="
++
++
++class FakeLLM:
++    def __init__(self, answers):
++        self.answers, self.calls = list(answers), []
++
++    def complete(self, system, user):
++        self.calls.append((system, user))
++        return LLMResponse(self.answers.pop(0), "fake:m", 1, 1, 0.0)
++
++
++def project(tmp_path):
++    p = tmp_path / "p"
++    (p / "tests").mkdir(parents=True)
++    (p / "tests" / "test_calc.py").write_text(
++        "import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n"
++        "    def test(self):\n        self.assertEqual(add(2, 3), 5)\n", encoding="utf-8")
++    return p
++
++
++def run(tmp_path, llm, rounds=1):
++    s = dataclasses.replace(Settings(), critic_fix_rounds=rounds)
++    p = project(tmp_path)
++    res = run_task("Write calc.add", TEST, Workspace(p, ("tests",)), llm, s, AuditLog(tmp_path / "audit"),
++                   read_only_files=["tests/test_calc.py"], critic=True)
++    return res, (p / "calc.py").read_text(encoding="utf-8")
++
++
++def test_low_score_is_improved(tmp_path):
++    llm = FakeLLM([V1, '{"score": 5, "issues": ["no docstring"]}', V2, '{"score": 9, "issues": []}'])
++    res, code = run(tmp_path, llm)
++    assert res.success and res.critic_score == 9.0 and '"""Sum' in code
++    assert "no docstring" in llm.calls[2][1]
++
++
++def test_red_tests_after_fix_restore_passing_version(tmp_path):
++    llm = FakeLLM([V1, '{"score": 5, "issues": ["rename"]}', BAD])
++    res, code = run(tmp_path, llm)
++    assert res.success and res.critic_score == 5.0 and "a + b" in code
++
++
++def test_worse_score_restores_passing_version(tmp_path):
++    llm = FakeLLM([V1, '{"score": 6, "issues": ["x"]}', V2, '{"score": 4, "issues": ["y"]}'])
++    res, code = run(tmp_path, llm)
++    assert res.success and res.critic_score == 6.0 and res.critic_issues == ["x"] and '"""Sum' not in code
++
++
++def test_good_score_or_no_issues_means_no_extra_call(tmp_path):
++    llm = FakeLLM([V1, '{"score": 9, "issues": ["tiny"]}'])
++    run(tmp_path, llm)
++    assert len(llm.calls) == 2
++    llm = FakeLLM([V1, '{"score": 3, "issues": []}'])
++    run(tmp_path / "b", llm)
++    assert len(llm.calls) == 2
++
++
++def test_failed_task_is_saved_and_reported(tmp_path):
++    llm = FakeLLM([BAD, BAD, BAD])
++    p = project(tmp_path)
++    res = run_task("Write calc.add", TEST, Workspace(p, ("tests",)), llm, Settings(), AuditLog(tmp_path / "audit"),
++                   read_only_files=["tests/test_calc.py"])
++    assert not res.success and not (p / "calc.py").exists()
++    assert res.failed_patch and (p / res.failed_patch / "calc.py.txt").read_text(encoding="utf-8").count("a - b") == 1
++    rep = res.report()
++    assert rep.startswith("Перевірено: тести запускались і не пройшли")
++    assert "Не вийшло: задачу не виконано за 3 спроби" in rep and res.failed_patch in rep
++
++
++def test_success_report_is_honest(tmp_path):
++    llm = FakeLLM([V1, '{"score": 9, "issues": []}'])
++    res, _ = run(tmp_path, llm)
++    rep = res.report()
++    assert rep.startswith("Зроблено: змінено файли: calc.py") and "тести пройшли" in rep and "9/10" in rep
+diff --git a/tests/test_kermanych_voice.py b/tests/test_kermanych_voice.py
+new file mode 100644
+index 0000000..0cc8228
+--- /dev/null
++++ b/tests/test_kermanych_voice.py
+@@ -0,0 +1,130 @@
++"""Kermanych v2: memory, state snapshot, stricter routing, voice check, escalation (Claude, 2026-12-18).
++Керманич v2: пам'ять, знімок стану, точніша маршрутизація, перевірка голосу, передача Claude. Без мережі."""
++import json
++
++import pytest
++
++from dante import kermanych as K
++
++
++@pytest.fixture
++def home(tmp_path, monkeypatch):
++    out = tmp_path / "outbox"
++    out.mkdir()
++    monkeypatch.setattr(K, "D", tmp_path)
++    monkeypatch.setattr(K, "OUT", out)
++    monkeypatch.setattr(K, "HISTORY", out / "kermanych-chat.jsonl")
++    monkeypatch.setattr(K, "BACKLOG", tmp_path / "train" / "backlog.json")
++    monkeypatch.setattr(K, "TRAIN_LOCK", out / "train.lock")
++    monkeypatch.setattr(K, "ASK_CLAUDE", tmp_path / "controller" / "ask-claude.md")
++    return tmp_path
++
++
++def test_routing_not_build():
++    for m in ["зроби паузу", "Зроби перезапуск", "напиши, що зламалось", "напиши мені звіт", "зроби звіт за день",
++              "напиши чому впав потяг"]:
++        assert not K.is_build_request(m), m
++
++
++def test_routing_need_phrases_are_build():
++    for m in ["мені потрібен модуль для CSV", "треба функцію, що рахує ПДВ", "потрібна програма для звітів"]:
++        assert K.is_build_request(m), m
++
++
++def test_memory_round_trip(home):
++    K.remember("author", "привіт")
++    K.remember("kermanych", "Привіт! Пульт живий.")
++    h = K.history()
++    assert "Автор: привіт" in h and "Керманич: Привіт! Пульт живий." in h
++
++
++def test_no_memory_written_off_a_dante_pc(tmp_path, monkeypatch):
++    monkeypatch.setattr(K, "D", tmp_path / "missing")
++    monkeypatch.setattr(K, "HISTORY", tmp_path / "missing" / "chat.jsonl")
++    K.remember("author", "x")
++    assert not (tmp_path / "missing").exists()
++
++
++def test_state_snapshot_reads_state_files(home):
++    out = home / "outbox"
++    (out / "train-status.json").write_text(json.dumps({
++        "historian": {"green": True, "accepted": True, "when": "2026-12-18 10:00", "summary": "pytest: 3 passed"},
++        "updater": {"green": False, "when": "2026-12-18 11:00", "summary": "pytest: 1 failed"}}), encoding="utf-8")
++    (out / "train-report.md").write_text("# Залізниця\n## historian — Архіваріус\n## updater — Апдейтер\n", encoding="utf-8")
++    (out / "watchdog.log").write_text("ok\nERROR: пульт не відповів\nok\n", encoding="utf-8")
++    (out / "train.lock").write_text("busy", encoding="utf-8")
++    snap = K.state_snapshot()
++    assert "З 2 задач прийнято 1" in snap and "updater: тести не пройшли" in snap
++    assert "у дорозі" in snap and "historian — Архіваріус" in snap and "пульт не відповів" in snap
++    assert "серцебиття немає" in snap
++
++
++def test_solve_uses_state_history_and_voice(home, monkeypatch):
++    seen = {}
++
++    def fake_chat(system, user):
++        seen["system"], seen["user"] = system, user
++        return "Звісно! Пульт живий, потяг стоїть.\nЯкщо будуть питання — звертайся.", "cloud"
++    monkeypatch.setattr(K, "ask_chat", fake_chat)
++    K.remember("author", "попереднє питання")
++    ans = K.solve("який стан?")
++    assert ans == "Пульт живий, потяг стоїть."
++    assert "Перше речення — висновок" in seen["system"] and "СТАН СИСТЕМИ" in seen["user"]
++    assert "попереднє питання" in seen["user"]
++    assert "Керманич: Пульт живий, потяг стоїть." in K.history()
++
++
++def test_weak_local_answer_is_rewritten_by_cloud(home, monkeypatch):
++    monkeypatch.setattr(K, "ask_chat", lambda s, u: ("Всё работает, пульт живой.", "local"))
++    monkeypatch.setattr(K, "ask_cloud", lambda s, u: "Усе працює, пульт живий.")
++    assert K.solve("як справи?") == "Усе працює, пульт живий."
++
++
++def test_escalation_after_academy(home, monkeypatch):
++    calls = []
++
++    def fake_chat(system, user):
++        calls.append(user)
++        return "Не знаю.\nESCALATE", "cloud"
++    monkeypatch.setattr(K, "ask_chat", fake_chat)
++    (home / "dante").mkdir()
++    (home / "dante" / "lessons.json").write_text('{"lessons": [{"rule": "check the GPU driver"}]}', encoding="utf-8")
++    ans = K.solve("чому зависла відеокарта?")
++    assert len(calls) == 2 and "УРОКИ" in calls[1] and "GPU driver" in calls[1]
++    assert "передав питання Claude" in ans
++    assert "чому зависла відеокарта?" in (home / "controller" / "ask-claude.md").read_text(encoding="utf-8")
++
++
++def test_escalate_word_inside_text_is_not_escalation(home, monkeypatch):
++    monkeypatch.setattr(K, "ask_chat", lambda s, u: ("Команда ESCALATE тут лише згадана. Пульт живий.", "cloud"))
++    assert "передав питання Claude" not in K.solve("що означає ESCALATE?")
++
++
++def test_no_model_answered_escalates(home, monkeypatch):
++    def boom(s, u):
++        raise RuntimeError("offline")
++    monkeypatch.setattr(K, "ask_chat", boom)
++    assert "передав питання Claude" in K.solve("стан?")
++
++
++def test_to_railway_keeps_full_text_and_promises_no_time(home, monkeypatch):
++    monkeypatch.setattr(K.subprocess, "Popen", lambda *a, **k: None)
++    long_text = "Зроби модуль " + "дуже довгий опис " * 30
++    ans = K.to_railway(long_text)
++    task = json.loads(K.BACKLOG.read_text(encoding="utf-8"))[0]
++    assert task["text"] == long_text.strip() and len(task["goal"]) <= 200
++    assert task["steps"][0]["kind"] == "spec" and "time_promise" not in __import__("dante.voice").voice.check_reply(ans)
++
++
++def test_local_model_prefers_bigger_general(home):
++    (home / "dante").mkdir()
++    (home / "dante" / "models.json").write_text(json.dumps(
++        [{"name": "qwen2.5-coder:3b"}, {"name": "dante-coder-7b:latest"}, {"name": "gemma3:12b"}]), encoding="utf-8")
++    assert K._model() == "gemma3:12b"
++
++
++def test_no_lessons_means_no_pointless_second_try(home, monkeypatch):
++    calls = []
++    monkeypatch.setattr(K, "ask_chat", lambda s, u: (calls.append(u), ("Не знаю.\nESCALATE", "cloud"))[1])
++    assert "передав питання Claude" in K.solve("складне питання")
++    assert len(calls) == 1
+diff --git a/tests/test_models_ui.py b/tests/test_models_ui.py
+index b3af5a9..1a4fb73 100644
+--- a/tests/test_models_ui.py
++++ b/tests/test_models_ui.py
+@@ -38,7 +38,8 @@ class HubInSettingsTest(unittest.TestCase):
+         os.environ["DANTE_NO_ROUTING"] = "1"   # routing reorders by live stats / маршрутизація міняє порядок за статистикою
+         self.addCleanup(os.environ.pop, "DANTE_NO_ROUTING", None)
+         self.assertEqual(config.load_settings(self.d / "none.toml", self.m),
+-                         __import__("dataclasses").replace(config.Settings(), planner_always=True))
++                         __import__("dataclasses").replace(config.Settings(), planner_always=True,
++                                                           agentic=True, critic_fix_rounds=1))  # 2026-12-18
+ 
+     def test_models_json_is_protected_from_the_llm(self):
+         self.assertIn("models.json", config.Settings().protected_paths)
+diff --git a/tests/test_tools_loop.py b/tests/test_tools_loop.py
+new file mode 100644
+index 0000000..b51a2c0
+--- /dev/null
++++ b/tests/test_tools_loop.py
+@@ -0,0 +1,99 @@
++"""tools_loop.py — the model may READ/LIST/GREP/RUN before it writes, like Claude (Claude, 2026-12-18).
++tools_loop.py — модель може READ/LIST/GREP/RUN, перш ніж писати, як Claude. Без мережі."""
++import dataclasses
++import sys
++from pathlib import Path
++
++from dante import tools_loop as TL
++from dante.audit import AuditLog
++from dante.config import Settings
++from dante.llm import LLMResponse
++from dante.loop import run_task
++from dante.workspace import Workspace
++
++TEST = f'"{sys.executable}" -m unittest discover -s tests'
++
++
++class FakeLLM:
++    def __init__(self, answers):
++        self.answers, self.calls = list(answers), []
++
++    def complete(self, system, user):
++        self.calls.append((system, user))
++        return LLMResponse(self.answers.pop(0), "fake:m", 10, 5, 0.0)
++
++
++def project(tmp_path):
++    p = tmp_path / "p"
++    (p / "tests").mkdir(parents=True)
++    (p / "tests" / "test_calc.py").write_text(
++        "import unittest\nfrom calc import add\nclass T(unittest.TestCase):\n"
++        "    def test(self):\n        self.assertEqual(add(2, 3), 5)\n", encoding="utf-8")
++    (p / "helpers.py").write_text("SECRET_NAME = 'add'\n", encoding="utf-8")
++    return p
++
++
++def test_parse_actions_and_final_answer():
++    assert TL.parse_actions("ACTION: READ a.py\naction: grep def \\w+\nACTION: RUN") == \
++        [("READ", "a.py"), ("GREP", "def \\w+"), ("RUN", "")]
++    assert TL.parse_actions("=== FILE: a.py ===\nACTION: READ b.py\n=== END FILE ===") == []
++    assert len(TL.parse_actions("\n".join(f"ACTION: READ f{i}" for i in range(9)))) == 4
++
++
++def test_actions_stay_inside_the_project(tmp_path):
++    ws = Workspace(project(tmp_path), ("tests",))
++    assert "SECRET_NAME" in TL.run_action("READ", "helpers.py", ws, None)
++    assert "outside the project" in TL.run_action("READ", "../../etc/passwd", ws, None)
++    assert "test_calc.py" in TL.run_action("READ", "tests/test_calc.py", ws, None)   # protected = readable
++    assert "helpers.py" in TL.run_action("LIST", ".", ws, None)
++    assert "outside the project" in TL.run_action("LIST", "..", ws, None)
++    assert "helpers.py:1" in TL.run_action("GREP", "SECRET_", ws, None)
++    assert "bad regular expression" in TL.run_action("GREP", "(", ws, None)
++    assert "not available" in TL.run_action("RUN", "", ws, None)
++
++
++def test_complete_with_tools_runs_actions_then_returns_files(tmp_path):
++    ws = Workspace(project(tmp_path), ("tests",))
++    llm = FakeLLM(["I need to look first.\nACTION: READ tests/test_calc.py\nACTION: GREP SECRET",
++                   "=== FILE: calc.py ===\ndef add(a, b):\n    return a + b\n=== END FILE ==="])
++    trace = TL.ToolsTrace()
++    resp = TL.complete_with_tools(llm, "sys", "TASK", ws, trace=trace)
++    assert resp.content.startswith("=== FILE: calc.py")
++    assert trace.actions == ["READ tests/test_calc.py", "GREP SECRET"] and trace.rounds == 1
++    assert "assertEqual(add(2, 3), 5)" in llm.calls[1][1] and "helpers.py:1" in llm.calls[1][1]
++    assert trace.prompt_tokens == 20
++
++
++def test_rounds_are_limited(tmp_path):
++    ws = Workspace(project(tmp_path), ("tests",))
++    llm = FakeLLM(["ACTION: LIST ."] * 3 + ["=== FILE: calc.py ===\ndef add(a, b):\n    return a + b\n=== END FILE ==="])
++    resp = TL.complete_with_tools(llm, "sys", "TASK", ws, max_rounds=3)
++    assert len(llm.calls) == 4 and "Now answer with the file blocks only." in llm.calls[3][1]
++    assert resp.content.startswith("=== FILE")
++
++
++def test_run_task_agentic_looks_runs_and_passes(tmp_path):
++    p = project(tmp_path)
++    llm = FakeLLM(["ACTION: READ tests/test_calc.py\nACTION: RUN",
++                   "=== FILE: calc.py ===\ndef add(a, b):\n    return a + b\n=== END FILE ==="])
++    s = dataclasses.replace(Settings(), agentic=True)
++    res = run_task("Write calc.add", TEST, Workspace(p, ("tests",)), llm, s, AuditLog(tmp_path / "audit"))
++    assert res.success and res.tool_actions == ["READ tests/test_calc.py", "RUN"]
++    assert "YOU MAY LOOK BEFORE YOU WRITE" in llm.calls[0][0]
++    assert "RUN (exit code" in llm.calls[1][1]          # the model saw the real failing check
++    assert res.prompt_tokens == 20
++
++
++def test_run_task_without_agentic_is_unchanged(tmp_path):
++    llm = FakeLLM(["=== FILE: calc.py ===\ndef add(a, b):\n    return a + b\n=== END FILE ==="])
++    res = run_task("Write calc.add", TEST, Workspace(project(tmp_path), ("tests",)), llm, Settings(),
++                   AuditLog(tmp_path / "audit"))
++    assert res.success and len(llm.calls) == 1 and "YOU MAY LOOK" not in llm.calls[0][0]
++
++
++def test_load_settings_turns_agentic_and_critic_fix_on(tmp_path, monkeypatch):
++    from dante import config
++    monkeypatch.setenv("DANTE_NO_ROUTING", "1")
++    s = config.load_settings(tmp_path / "none.toml", tmp_path / "models.json")
++    assert s.agentic is True and s.critic_fix_rounds == 1
++    assert Settings().agentic is None and Settings().critic_fix_rounds is None
+diff --git a/tests/test_train_order.py b/tests/test_train_order.py
+new file mode 100644
+index 0000000..cc43cc9
+--- /dev/null
++++ b/tests/test_train_order.py
+@@ -0,0 +1,23 @@
++"""Railway: criteria-first tasks find their main module; old code-first tasks work as before (Claude, 2026-12-18).
++Залізниця: задачі «спершу критерії» знаходять головний модуль; старі задачі працюють як раніше."""
++from dante import train
++
++
++def test_main_step_new_order():
++    task = {"main": "t.py", "steps": [{"id": "spec", "kind": "spec", "out": "spec_t.md"},
++                                      {"id": "tests", "out": "test_t.py"}, {"id": "code", "out": "t.py"}]}
++    assert train.main_step(task)["id"] == "code"
++
++
++def test_main_step_without_main_key_skips_spec_and_tests():
++    task = {"steps": [{"id": "spec", "kind": "spec", "out": "s.md"}, {"id": "tests", "out": "test_x.py"},
++                      {"id": "code", "out": "x.py"}]}
++    assert train.main_step(task)["out"] == "x.py"
++
++
++def test_main_step_old_order_is_first_step():
++    assert train.main_step(train.DEFAULT_TASKS[0])["out"] == "historian.py"
++
++
++def test_markdown_dependencies_are_not_fenced_as_python():
++    assert train._fence("spec_x.md") == "" and train._fence("x.py") == "python"
+diff --git a/tests/test_verify_guard.py b/tests/test_verify_guard.py
+new file mode 100644
+index 0000000..4494d38
+--- /dev/null
++++ b/tests/test_verify_guard.py
+@@ -0,0 +1,45 @@
++"""verify_guard.py — a repaired test may not lose checks; long test output is condensed (Claude, 2026-12-18).
++verify_guard.py — відремонтований тест не може втратити перевірки; довгий вивід тестів стискається."""
++from dante.verify_guard import condense_output, count_checks, count_tests, guard_test_rewrite
++
++OLD = """import pytest
++import m
++
++def test_a():
++    assert m.f(1) == 2
++    assert m.f(0) == 1
++
++def test_b():
++    with pytest.raises(ValueError):
++        m.f(-1)
++"""
++
++
++def test_counts():
++    assert count_checks(OLD) == 3 and count_tests(OLD) == 2
++
++
++def test_weakened_test_is_refused():
++    weaker = OLD.replace("    assert m.f(0) == 1\n", "")
++    ok, why = guard_test_rewrite(OLD, weaker)
++    assert not ok and "перевірок стало менше" in why
++    fewer = OLD.split("def test_b")[0]
++    ok, why = guard_test_rewrite(OLD, fewer)
++    assert not ok and "тестових функцій стало менше" in why
++
++
++def test_fixed_expectation_is_accepted():
++    ok, _ = guard_test_rewrite(OLD, OLD.replace("== 2", "== 3"))
++    assert ok
++
++
++def test_no_old_test_or_empty_new():
++    assert guard_test_rewrite("", "x")[0] and not guard_test_rewrite(OLD, "  ")[0]
++
++
++def test_condense_keeps_errors_and_tail():
++    noise = "\n".join(f"line {i} ok" for i in range(2000))
++    text = "start\nTraceback (most recent call last):\nE   AssertionError: 3 != 2\n" + noise + "\nFAILED test_x.py::test_a"
++    out = condense_output(text, 1500)
++    assert len(out) <= 1700 and "AssertionError: 3 != 2" in out and out.endswith("FAILED test_x.py::test_a")
++    assert condense_output("short", 100) == "short"
+diff --git a/tests/test_voice.py b/tests/test_voice.py
+new file mode 100644
+index 0000000..52f65bc
+--- /dev/null
++++ b/tests/test_voice.py
+@@ -0,0 +1,74 @@
++"""voice.py — DANTE's shared voice: rules, reply checks, human summaries (Claude, 2026-12-18).
++voice.py — спільний голос Данте: правила, перевірка відповідей, людські підсумки."""
++from dante import voice
++
++
++def test_system_prompt_has_role_rules_and_actions():
++    p = voice.system_prompt("kermanych", ["перевірити моделі"], extra="EXTRA")
++    assert "Керманич" in p and "Перше речення — висновок" in p and "перевірити моделі" in p and "EXTRA" in p
++
++
++def test_good_reply_has_no_issues():
++    assert voice.check_reply("Пульт живий, потяг стоїть. Від тебе нічого не потрібно.") == []
++
++
++def test_reply_problems_are_found():
++    assert "empty" in voice.check_reply("  ")
++    assert "not_ukrainian" in voice.check_reply("The pult is alive and the train is waiting for the next task now.")
++    assert "russian_letters" in voice.check_reply("Это работает нормально, всё хорошо.")
++    assert "time_promise" in voice.check_reply("Задача буде готова до 30 хв.")
++    assert "time_promise" in voice.check_reply("Зроблю за 5 хвилин.")
++    assert "filler_opening" in voice.check_reply("Звісно! Пульт живий.")
++    assert "filler_closing" in voice.check_reply("Пульт живий.\nЯкщо будуть питання — звертайся!")
++    assert "too_long" in voice.check_reply("слово " * 200)
++
++
++def test_code_does_not_count_as_english():
++    assert voice.check_reply("Запусти команду `python -m dante.voice_bench` і глянь звіт у outbox.") == []
++
++
++def test_clean_reply_removes_filler_and_escalate():
++    out = voice.clean_reply("Звісно, пульт живий.\nESCALATE")
++    assert out == "Пульт живий."
++    assert voice.clean_reply("Готово.\n\n\n\nДалі.\nЯкщо будуть питання, пиши.") == "Готово.\n\nДалі."
++
++
++def test_escalation_only_on_last_line():
++    assert voice.wants_escalation("Не певен.\nESCALATE")
++    assert not voice.wants_escalation("Слово ESCALATE тут посеред речення, але відповідь є.")
++    assert not voice.wants_escalation("")
++
++
++def test_plural_forms():
++    assert [voice.plural(n, voice.TASK_FORMS) for n in (1, 2, 5, 11, 21, 22, 25, 112)] == \
++        ["задача", "задачі", "задач", "задач", "задача", "задачі", "задач", "задач"]
++    assert voice.plural(1, voice.TASK_FORMS) == "задача"
++    assert voice.plural(3, voice.TASK_FORMS) == "задачі"
++    assert voice.plural(12, voice.TASK_FORMS) == "задач"
++    assert voice.plural(21, voice.TASK_FORMS) == "задача"
++
++
++def test_summary_all_accepted_says_nothing_needed():
++    s = voice.summarize_train_status({"a": {"green": True, "accepted": True}})
++    assert s.startswith("З 1 задачі прийнято 1") and "нічого не потрібно" in s
++
++
++def test_summary_lists_review_and_red():
++    st = {"a": {"green": True, "accepted": True}, "b": {"green": True, "accepted": False},
++          "c": {"green": False}}
++    s = voice.summarize_train_status(st, {"b": "Архіваріус"})
++    assert s.startswith("З 3 задач прийнято 1.") and "Архіваріус" in s and "c" in s
++    assert voice.check_reply(s) == []
++
++
++def test_summary_empty():
++    assert voice.summarize_train_status({}) == "Задач у Залізниці поки немає."
++
++
++def test_result_block_is_honest_without_checks():
++    b = voice.result_block(["змінено calc.py"], [], [], [])
++    assert "Перевірки не було" in b and "Від тебе нічого не потрібно" in b
++
++
++def test_first_sentence():
++    assert voice.first_sentence("Пульт живий. Потяг стоїть.") == "Пульт живий."
+-- 
+2.43.0
+
