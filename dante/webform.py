@@ -303,6 +303,9 @@ ROLES = [
     ("testers",    "Тестувальники (3 ШІ)",           ["testers-report.md"],                       4000,  "тикають веб, ловлять брак"),
     ("publicist",  "Публіцист / Комендант",          ["publicist-report.md", "commandant-report.md"], 90000, "звіти й чистка (щодня)"),
     ("chumak",     "Чумак (де реалізувати проєкт)",   ["activity/chumak.txt", "chumak-report.md"], 90000, "шукає, де реалізувати проєкт, і складає план"),
+    ("kharakternyk", "Характерник (розміщення, гроші, ФОП)", ["activity/kharakternyk.txt", "kharakternyk-report.md",
+                                                            "kharakternyk-money.md"], 90000,
+     "розміщує проєкт, супровід застосунків, облік і податки; платне — лише з твоєї згоди"),
 ]
 # EN: roles still in the backlog (built by the railway) — shown so nothing is invisible.
 # UA: ролі ще в бэклозі (будує залізниця) — показуємо, щоб нічого не було невидимим.
@@ -388,6 +391,9 @@ def reports_data() -> dict:
         "testers": _read(OUTBOX / "testers-report.md", 2500) or "Тестувальники ще не лишили звіту.",
         # EN/UA: Chumak, 2026-12-20 / Чумак, 20.12.2026
         "chumak": _head(OUTBOX / "chumak-report.md", 40000) or "Чумак ще не лишив звіту. Запуск: chumak.bat [проєкт].",
+        # EN/UA: Kharakternyk, 2026-12-20 / Характерник, 20.12.2026
+        "kharakternyk": _head(OUTBOX / "kharakternyk-report.md", 40000)
+        or "Характерник ще не лишив звіту. Запуск: kharakternyk.bat [проєкт].",
         "railway": _read(OUTBOX / "train-report.md", 3500) or "Залізниця ще не зробила жодного рейсу.",
         "selfheal": "\n".join(_read(OUTBOX / "self-heal-report.md", 200000).splitlines()[-40:]) or "Самолікування ще не звітувало.",
         "for_you": _first([D / "controller" / "for-author.md", D / "controller" / "for-claude.md"]) or DEFAULT_FOR_YOU,
@@ -650,6 +656,17 @@ ROLE_WINDOWS = {
                   "взяти грант чи кому продати, або збери новий звіт кнопкою нижче. Нічого не подаю й не оплачую."),
         "placeholder": "Питання Чумаку… (Enter — надіслати)",
     },
+    # EN/UA: Kharakternyk, 2026-12-20 / Характерник, 20.12.2026
+    "kharakternyk": {
+        "title": "Характерник", "icon": "🗡️",
+        "about": "розміщення на платформах, супровід застосунків, облік, ФОП і податки; платне — лише з твоєї згоди",
+        "module": "dante.kharakternyk_chat", "hist": "kharakternyk-chat.jsonl", "report": "kharakternyk-report.md",
+        "run": "dante.kharakternyk:run",
+        "hello": ("Я Характерник: готую й розміщую проєкти, стежу за застосунками, веду облік, ФОП і податки. Суми "
+                  "рахує код і перевіряє двічі; платне — лише з твоєї згоди; підписуєш і подаєш ти сам. Спитай про "
+                  "гроші, строки чи відгуки або збери новий звіт кнопкою нижче."),
+        "placeholder": "Питання Характернику… (Enter — надіслати)",
+    },
 }
 _ROLE_RUNS: dict = {}
 _ROLE_LOCK = threading.Lock()
@@ -857,6 +874,7 @@ a{color:var(--accent)}
    <div class="row"><textarea id="pin" placeholder="Питання Публіцисту… (Enter — надіслати). Він читає все, крім секретів, і показує файли-докази."></textarea><button onclick="psend()">Спитати</button></div></div>
   <div class="card full"><h3>📣 Публіцист</h3><div class="md" id="publicist">…</div></div>
   <div class="card full"><h3>🐂 Чумак (де реалізувати проєкт і як заробити) · <a href="/role/chumak" target="_blank" rel="noopener">відкрити вікно й розмову</a></h3><div class="md" id="chumak">…</div></div>
+  <div class="card full"><h3>🗡️ Характерник (розміщення, гроші, ФОП, податки) · <a href="/role/kharakternyk" target="_blank" rel="noopener">відкрити вікно й розмову</a></h3><div class="md" id="kharakternyk">…</div></div>
   <div class="card"><h3>🛡️ Комендант</h3><div class="md" id="commandant">…</div></div>
   <div class="card"><h3>🚀 Реліз</h3><div class="md" id="release">…</div></div>
   <div class="card full"><h3>🎓 Навчання</h3><div class="md" id="train">…</div></div>
@@ -889,7 +907,7 @@ async function refresh(){try{const j=await(await fetch('/api/status')).json();
  if(j.hierarchy){const h=j.hierarchy;document.getElementById('hier').innerHTML='🏛 Ієрархія: цей вузол <b>'+esc(h.node)+'</b> — <b>'+h.role+'</b>'+(h.role=='архант'?' (центр; мурахи підключаються до нього)':(h.archant_url?' · підтримую арханта <b>'+esc(h.archant||h.archant_url)+'</b> · зв\'язок: '+(h.link?'✅ є':'❌ немає (потрібен Tailscale)'):' · <b>архант не підключений</b> — працюю автономно (мурашник через Tailscale ще не налаштовано)'));}
  document.getElementById('bar').innerHTML='<span class="pill '+(j.engine=='живий'?'ok':'warn')+'"><span class="dot'+(j.engine=='живий'?'':' off')+'"></span>рушій: '+j.engine+'</span><span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span><span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+'/'+j.tickets_closed+'</span><span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубл.':'—')+'</span>';
  if(j.activity){document.getElementById('activity').innerHTML=Object.entries(j.activity).map(([k,v])=>'<span><b>'+k+':</b> '+v+'</span>').join('');}}catch(e){}
- try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','chumak','commandant','release','train','beam','testers','railway','selfheal'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
+ try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','chumak','kharakternyk','commandant','release','train','beam','testers','railway','selfheal'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
   const t=await(await fetch('/api/tickets')).json();document.getElementById('tickets').textContent=(t.items||[]).join('\n')||'Відкритих квитків немає.';}catch(e){}}
 function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function inl(t){return esc(t).replace(/&lt;br\s*\/?&gt;/gi,'<br>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');}

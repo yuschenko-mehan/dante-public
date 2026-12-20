@@ -290,6 +290,17 @@ def main(argv=None) -> int:
         # UA: Чумак (20.12.2026): де реалізувати проєкт; не входить у щоденне "all".
         from dante import chumak
         print(chumak.report(project=argv[1] if len(argv) > 1 else ""))
+    if which in ("kharakternyk", "kharakternyk-watch"):
+        # EN: Kharakternyk (2026-12-20): report or watch; not part of the daily "all". No one to confirm here, so
+        #     anything paid or public only stops and waits. UA: Характерник (20.12.2026): звіт або супровід; не входить
+        #     у щоденне "all". Тут нікому підтвердити, тож усе платне чи публічне лише зупиняється й чекає.
+        from dante import kharakternyk
+        name = argv[1] if len(argv) > 1 else ""
+        print(kharakternyk.report(name=name) if which == "kharakternyk" else kharakternyk.watch(kharakternyk.D, name))
+    if which == "kharakternyk-apps":
+        # EN/UA: app maintenance (Poruch, PolyChat, ЖДУН 1 and next) / супровід застосунків
+        from dante import kharakternyk_apps
+        print(kharakternyk_apps.apps_report(say=_model_say)[:400])
     if which in ("commandant", "all"):
         commandant()
     return 0
