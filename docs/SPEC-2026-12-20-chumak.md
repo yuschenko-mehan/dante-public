@@ -96,3 +96,31 @@ listed under "Rejected" as "already in the Publicist report".
   fields, `checked: false`), `steps`, `next_role` "kharakternyk", `note`. Only the link status is checked; the rest
   is the model's proposal. The report ends with a "Далі" section that names the file.
   Поруч зі звітом — JSON для наступної ролі; перевірено лише стан посилань, решта — пропозиції моделі.
+
+## 6. Chumak's own window and conversation / Окреме вікно Чумака і розмова з ним
+
+Mykola, 2026-12-20: Chumak (and later Kharakternyk) is part of DANTE, has its own window like the others, and talks
+as well as Claude does. With free models "as well as Claude" means the same rules Claude follows: the voice of
+DANTE, long memory, answers from files, honest about what is not checked.
+Микола 20.12.2026: Чумак (а потім і Характерник) — частина Данте, має окреме вікно і розмовляє не гірше за Claude.
+На безкоштовних моделях це означає ті самі правила, що в Claude: голос Данте, довга пам'ять, відповіді з файлів,
+чесно про неперевірене.
+
+- Shared engine `dante/role_chat.py` (for Chumak now, Kharakternyk next): `ask(q, complete, root, hist_path, role,
+  rules, speaker, long_re=None, ...)` and `load(hist_path)`. It reuses `publicist_chat` (history format, masking of
+  secrets, `[READ: path]` file reading inside C:\DANTE only and never key files, check of cited paths, language
+  rewrite) and adds only the role, the rules and the speaker name. `publicist_chat` itself is not changed.
+  Спільний рушій розмови для Чумака й наступних ролей; перевикористовує publicist_chat, сам publicist_chat не змінено.
+- `dante/chumak_chat.py`: rules of the conversation (answers from the latest report and project files; sums,
+  deadlines and conditions are "перевірити"; nothing is submitted or paid; placement, follow-up, bookkeeping and money
+  calculations belong to Kharakternyk), `evidence(root)` (start of `chumak-report.md`, list of
+  `outbox\chumak\*.md`), history `outbox\chumak-chat.jsonl`.
+- Web: registry `webform.ROLE_WINDOWS` (one entry per role window: title, icon, chat module, history, report,
+  run function). Generic routes for any entry:
+  `GET /role/<key>` (the window: its report, a conversation, a form "build a new report" with project and
+  description), `GET /api/role/<key>/history`, `GET /api/role/<key>/report`, `POST /api/role/<key>/ask`,
+  `POST /api/role/<key>/run` (starts the report in the background; a second press while it runs only says so).
+  Unknown key -> 404. The main page links the window from the Chumak card.
+- Security is the dashboard's own: the window page carries the token in `<meta name="dante-token">` and adds
+  `X-Dante-Token` to its fetch calls; every POST needs the token and the own Origin and Host (`request_allowed`).
+  Безпека та сама, що й у веб-панелі: токен, Origin, Host.

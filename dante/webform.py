@@ -20,6 +20,7 @@ import base64
 import json
 import os
 import re
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -301,7 +302,7 @@ ROLES = [
     ("training",   "Навчання",                       ["zz-train-*.txt"],                          2400,  "прогін на задачах бенчу"),
     ("testers",    "Тестувальники (3 ШІ)",           ["testers-report.md"],                       4000,  "тикають веб, ловлять брак"),
     ("publicist",  "Публіцист / Комендант",          ["publicist-report.md", "commandant-report.md"], 90000, "звіти й чистка (щодня)"),
-    ("chumak",     "Чумак (де реалізувати проєкт)",   ["chumak-report.md"], 90000, "шукає, де реалізувати проєкт, і складає план"),
+    ("chumak",     "Чумак (де реалізувати проєкт)",   ["activity/chumak.txt", "chumak-report.md"], 90000, "шукає, де реалізувати проєкт, і складає план"),
 ]
 # EN: roles still in the backlog (built by the railway) — shown so nothing is invisible.
 # UA: ролі ще в бэклозі (будує залізниця) — показуємо, щоб нічого не було невидимим.
@@ -635,6 +636,101 @@ def publicist_history() -> list:
         return []
 
 
+# ---------------------------------------------------------------- role windows (2026-12-20)
+# EN: a separate window and conversation for a role (Chumak now; Kharakternyk adds one more entry). Spec:
+#     docs/SPEC-2026-12-20-chumak.md §6. Same security as the dashboard: token, Origin, Host (request_allowed).
+# UA: окреме вікно й розмова для ролі (зараз Чумак; Характерник додасть ще один запис). Безпека та сама,
+#     що й у веб-панелі: токен, Origin, Host.
+ROLE_WINDOWS = {
+    "chumak": {
+        "title": "Чумак", "icon": "🐂", "about": "де в Україні й у світі реалізувати проєкт і як на ньому заробити",
+        "module": "dante.chumak_chat", "hist": "chumak-chat.jsonl", "report": "chumak-report.md",
+        "run": "dante.chumak:report",
+        "hello": ("Я Чумак: шукаю, де в Україні й у світі реалізувати проєкт, і складаю план кроків. Спитай, де "
+                  "взяти грант чи кому продати, або збери новий звіт кнопкою нижче. Нічого не подаю й не оплачую."),
+        "placeholder": "Питання Чумаку… (Enter — надіслати)",
+    },
+}
+_ROLE_RUNS: dict = {}
+_ROLE_LOCK = threading.Lock()
+
+
+def _role_module(key: str):
+    import importlib
+    return importlib.import_module(ROLE_WINDOWS[key]["module"])
+
+
+def role_ask(key: str, q: str) -> str:
+    cfg = ROLE_WINDOWS.get(key)
+    if not cfg:
+        return "Немає такого вікна."
+    mod = _role_module(key)
+    if not (q or "").strip():
+        return mod.ask("", None, D, OUTBOX / cfg["hist"])
+    ev = mod.evidence(D)
+    report_activity(key, "розмовляє з автором")
+    base = _best_complete()
+
+    def complete(system: str, user: str) -> str:
+        if system.startswith("Перепиши"):
+            return base(system, user)
+        return base(system, ev[:60000] + "\n\n=== Розмова ===\n" + user)
+    return mod.ask(q, complete, D, OUTBOX / cfg["hist"])
+
+
+def role_history(key: str) -> list:
+    cfg = ROLE_WINDOWS.get(key)
+    if not cfg:
+        return []
+    try:
+        return _role_module(key).load(OUTBOX / cfg["hist"])[-60:]
+    except Exception:
+        return []
+
+
+def role_report(key: str) -> str:
+    cfg = ROLE_WINDOWS.get(key)
+    if not cfg:
+        return ""
+    return _head(OUTBOX / cfg["report"], 40000) or f"{cfg['title']} ще не лишив звіту."
+
+
+def role_running(key: str) -> bool:
+    t = _ROLE_RUNS.get(key)
+    return bool(t and t.is_alive())
+
+
+def role_run(key: str, data: dict) -> str:
+    """EN: start the role's report in the background; a second press while it runs only says so.
+       UA: запустити звіт ролі у фоні; повторне натискання, поки він іде, лише про це каже."""
+    cfg = ROLE_WINDOWS.get(key)
+    if not cfg:
+        return "Немає такого вікна."
+    project = str((data or {}).get("project", "")).strip()[:80]
+    about = str((data or {}).get("about", "")).strip()[:3000]
+    if project and not re.fullmatch(r"[\w .-]+", project) or ".." in project:
+        return "Не запускаю: назва проєкту — лише літери, цифри, пробіл, крапка, дефіс, як тека в C:\\DANTE\\projects."
+    with _ROLE_LOCK:
+        if role_running(key):
+            return f"Уже збираю звіт {cfg['title']}а; коли закінчу, він з'явиться у вікні."
+        import importlib
+        mod_name, fn_name = cfg["run"].split(":")
+
+        def work():
+            try:
+                report_activity(key, "збирає звіт" + (f" для {project}" if project else ""))
+                getattr(importlib.import_module(mod_name), fn_name)(project=project, about=about)
+            except Exception as e:
+                report_activity(key, f"звіт не вийшов: {type(e).__name__}")
+            else:
+                report_activity(key, "звіт готовий")
+        t = threading.Thread(target=work, daemon=True)
+        _ROLE_RUNS[key] = t
+        t.start()
+    return (f"Почав збирати звіт для «{project or 'Данте'}». Це довго, бо працюють безкоштовні моделі; "
+            "звіт з'явиться в цьому вікні.")
+
+
 def projects_data() -> dict:
     """EN: projects window — registry built by the Railway (projects\\projects), real-data fallback until then.
        UA: вікно проєктів — реєстр будує Залізниця; до того показуємо реальні дані з тек і контрольних точок."""
@@ -760,7 +856,7 @@ a{color:var(--accent)}
   <div class="card full"><h3>💬 Розмова з Публіцистом (окремо, довга пам'ять, з доказами)</h3><div class="chat md" id="pchat" style="max-height:520px"></div>
    <div class="row"><textarea id="pin" placeholder="Питання Публіцисту… (Enter — надіслати). Він читає все, крім секретів, і показує файли-докази."></textarea><button onclick="psend()">Спитати</button></div></div>
   <div class="card full"><h3>📣 Публіцист</h3><div class="md" id="publicist">…</div></div>
-  <div class="card full"><h3>🐂 Чумак (де реалізувати проєкт і як заробити)</h3><div class="md" id="chumak">…</div></div>
+  <div class="card full"><h3>🐂 Чумак (де реалізувати проєкт і як заробити) · <a href="/role/chumak" target="_blank" rel="noopener">відкрити вікно й розмову</a></h3><div class="md" id="chumak">…</div></div>
   <div class="card"><h3>🛡️ Комендант</h3><div class="md" id="commandant">…</div></div>
   <div class="card"><h3>🚀 Реліз</h3><div class="md" id="release">…</div></div>
   <div class="card full"><h3>🎓 Навчання</h3><div class="md" id="train">…</div></div>
@@ -821,6 +917,68 @@ add('Данте тут. Став запит, кинь файл або дивис
 </script></body></html>"""
 
 
+def _between(text: str, start: str, end: str, fallback: str) -> str:
+    try:
+        i = text.index(start)
+        return text[i:text.index(end, i)]
+    except ValueError:
+        return fallback
+
+
+# EN: the window reuses the dashboard's styles and markdown renderer (one copy). / UA: стилі й md() з панелі.
+_PAGE_CSS = _between(PAGE, "<style>", "</style>", "<style>") + "</style>"
+_PAGE_MD = _between(PAGE, "function esc(", "async function models(",
+                    "function esc(t){return String(t);}function md(t){return esc(t);}")
+
+ROLE_PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="dante-token" content="__DANTE_TOKEN__">
+<title>Данте — __TITLE__</title>__CSS__</head><body><div class="wrap">
+<h1>__ICON__ __TITLE__</h1><p class="sub">__ABOUT__ · <a href="/">повернутись до Данте</a></p>
+<div class="grid">
+ <div class="card full"><h3>💬 Розмова</h3><div class="chat md" id="rchat" style="max-height:560px"></div>
+  <div class="row"><textarea id="rin" placeholder="__PLACEHOLDER__"></textarea><button onclick="rsend()">Спитати</button></div></div>
+ <div class="card full"><h3>📋 Зібрати новий звіт</h3>
+  <div class="row" style="flex-wrap:wrap"><input id="rproj" placeholder="проєкт (порожньо — сам Данте)" size="28">
+  <input id="rabout" placeholder="коротко: що це і для кого (необов'язково)" size="48"><button onclick="rrun()">Зібрати звіт</button></div>
+  <p class="sub" id="rstate"></p></div>
+ <div class="card full"><h3>📄 Останній звіт</h3><div class="md" id="rrep" style="max-height:900px">…</div></div>
+</div></div><script>
+(()=>{const tk=document.querySelector('meta[name="dante-token"]').content;const f0=window.fetch.bind(window);
+window.fetch=(u,o={})=>{o=Object.assign({},o);o.headers=Object.assign({},o.headers||{},{'X-Dante-Token':tk});return f0(u,o);};})();
+const HELLO=__HELLO__;
+__MD__
+const rchat=document.getElementById('rchat'),rin=document.getElementById('rin');
+function radd(t,w){const d=document.createElement('div');d.className='msg '+(w||'d');d.innerHTML=md(t);rchat.appendChild(d);rchat.scrollTop=rchat.scrollHeight;return d;}
+async function rsend(){const m=rin.value.trim();if(!m)return;const saved=rin.value;rin.value='';radd(m,'me');const x=radd('Думаю і читаю звіт…','d');
+ try{const r=await fetch('/api/role/__KEY__/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg:m})});x.innerHTML=md((await r.json()).answer||'(порожньо)');}catch(e){x.textContent='Помилка: '+e;rin.value=saved;}}
+rin.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();rsend();}});
+async function rhist(){try{const j=await(await fetch('/api/role/__KEY__/history')).json();(j.items||[]).forEach(it=>radd(it.text||'',it.role=='user'?'me':'d'));if(!(j.items||[]).length)radd(HELLO,'d');}catch(e){}}
+async function rrep(){try{const j=await(await fetch('/api/role/__KEY__/report')).json();document.getElementById('rrep').innerHTML=md(j.text||'—');}catch(e){}}
+async function rrun(){const b={project:document.getElementById('rproj').value.trim(),about:document.getElementById('rabout').value.trim()};
+ try{const r=await fetch('/api/role/__KEY__/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});document.getElementById('rstate').textContent=(await r.json()).answer||'';}catch(e){document.getElementById('rstate').textContent='Помилка: '+e;}}
+rhist();rrep();setInterval(rrep,30000);
+</script></body></html>"""
+
+
+def role_page(key: str, token: str) -> str | None:
+    """EN: the window of a role, or None for an unknown key. / UA: вікно ролі або None для невідомого ключа."""
+    cfg = ROLE_WINDOWS.get(key)
+    if not cfg:
+        return None
+    import html
+    page = ROLE_PAGE
+    for k, v in (("__CSS__", _PAGE_CSS), ("__MD__", _PAGE_MD), ("__KEY__", key),
+                 ("__HELLO__", json.dumps(cfg["hello"], ensure_ascii=False).replace("<", "\\u003c")),
+                 ("__TITLE__", html.escape(cfg["title"])), ("__ICON__", html.escape(cfg["icon"])),
+                 ("__ABOUT__", html.escape(cfg["about"])), ("__PLACEHOLDER__", html.escape(cfg["placeholder"])),
+                 ("__DANTE_TOKEN__", token)):
+        page = page.replace(k, v)
+    return page
+
+
+_ROLE_PATH = re.compile(r"^/(api/)?role/([a-z_]{1,30})(?:/(history|report|ask|run))?$")
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -873,6 +1031,17 @@ class H(BaseHTTPRequestHandler):
             self._json(projects_data())
         elif self.path == "/api/publicist/history":
             self._json({"items": publicist_history()})
+        elif _ROLE_PATH.match(self.path.split("?", 1)[0]):
+            m = _ROLE_PATH.match(self.path.split("?", 1)[0])
+            api, key, what = m.group(1), m.group(2), m.group(3)
+            if key not in ROLE_WINDOWS or (api and what not in ("history", "report")) or (not api and what):
+                return self._send(404, b"not found", "text/plain")
+            if not api:
+                page = role_page(key, _TOKEN["v"] or load_or_make_token())
+                return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+            if what == "history":
+                return self._json({"items": role_history(key)})
+            return self._json({"text": role_report(key), "running": role_running(key)})
         else:
             self._send(404, b"not found", "text/plain")
 
@@ -946,6 +1115,18 @@ class H(BaseHTTPRequestHandler):
                 self._json({"answer": publicist_ask(str(data.get("msg", "")).strip())})
             except Exception as e:
                 self._json({"answer": f"Помилка Публіциста: {type(e).__name__}: {str(e)[:150]}"})
+        elif _ROLE_PATH.match(self.path.split("?", 1)[0]):
+            m = _ROLE_PATH.match(self.path.split("?", 1)[0])
+            api, key, what = m.group(1), m.group(2), m.group(3)
+            if not api or key not in ROLE_WINDOWS or what not in ("ask", "run"):
+                return self._send(404, b"not found", "text/plain")
+            try:
+                if what == "ask":
+                    self._json({"answer": role_ask(key, str(data.get("msg", "")).strip())})
+                else:
+                    self._json({"answer": role_run(key, data if isinstance(data, dict) else {})})
+            except Exception as e:
+                self._json({"answer": f"Помилка: {type(e).__name__}: {str(e)[:150]}"})
         elif self.path == "/api/models/check":
             self._json({"answer": check_models(str(data.get("name", "")).strip())})
         elif self.path == "/api/models/add":
