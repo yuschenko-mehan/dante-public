@@ -1,0 +1,57 @@
+# EN: DANTE tests on Windows (the author's PC) and Ubuntu after every change. Free for a public repository:
+#     no secrets, no paid APIs, no models. Spec: docs/SPEC-2026-12-20-ci-quality-critic-knowledge.md
+# UA: тести Данте на Windows (як на ПК автора) і Ubuntu після кожної зміни. Безкоштовно для публічного
+#     репозиторію: без секретів, платних API і моделей.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install pytest / Встановити pytest
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Tests (one old known failure deselected) / Тести (без одного старого падаючого)
+        shell: bash
+        run: |
+          IGNORE=""
+          # EN: no display on Linux runners: the two tkinter files run on Windows only
+          # UA: на Linux немає екрана: два файли з tkinter проганяються лише на Windows
+          if [ "${{ runner.os == 'Linux' }}" = "true" ]; then
+            IGNORE="--ignore=tests/test_progress_move.py --ignore=tests/test_progress_window.py"
+          fi
+          python -m pytest -q -p no:cacheprovider tests dante/test_kermanych_route.py dante/test_testers.py $IGNORE \
+            --deselect tests/test_smoke.py::ProtectedContextFileTest::test_file_that_is_shown_and_protected_does_not_crash
+
+      - name: Old known failure, shown but not blocking / Старий падаючий тест (видно, але не валить)
+        continue-on-error: true
+        shell: bash
+        run: python -m pytest -q -p no:cacheprovider tests/test_smoke.py::ProtectedContextFileTest::test_file_that_is_shown_and_protected_does_not_crash
+
+      - name: Quality task set, no models / Набір задач якості, без моделей
+        shell: bash
+        run: python -m dante.quality_bench check

@@ -85,7 +85,7 @@ def _learn(llm, task: str, first_failure: str, path, audit) -> None:
 
 
 CRITIC_SYSTEM = "You are a strict code reviewer. Answer ONLY with JSON."
-CRITIC_FIX_THRESHOLD = 8.0   # below this, with concrete issues, one more attempt is made / нижче — ще одна спроба
+CRITIC_FIX_THRESHOLD = 8.0   # old default; the real mark is config.critic_pass_mark(settings) / старе типове значення
 
 
 def _save_failed(ws, touched: list[str], audit) -> str | None:
@@ -153,7 +153,7 @@ def _panel_llms(settings, fallback, k: int = 3):
 
 def _review(llm, task, ws, touched, audit, res, settings=None) -> None:
     """Critic: score the passing solution. With settings.critic_panel -> a 3-critic panel
-    (median>=8 or 2-of-3), else a single critic. Tests already gate; this only advises.
+    (median>=mark or 2-of-3, mark = config.critic_pass_mark), else a single critic. Tests already gate.
     Критик оцінює рішення, що пройшло тести. З settings.critic_panel — панель 3 критиків; інакше один.
     Тести вже є гейтом; це лише порада."""
     from dante import critic as C
@@ -169,7 +169,8 @@ def _review(llm, task, ws, touched, audit, res, settings=None) -> None:
         note = ("\nNOTE: the tests already PASS. Judge quality only; a skipped middle is a display limit, not missing code.\n")
         if settings is not None and getattr(settings, "critic_panel", False):
             from dante import critic_panel as CP
-            out = CP.review(task + note, code, _panel_llms(settings, llm))
+            from dante.config import critic_pass_mark
+            out = CP.review(task + note, code, _panel_llms(settings, llm), threshold=critic_pass_mark(settings))
             res.critic_score, res.critic_issues, res.critic_passed = out["median"], out["issues"], out["passed"]
             audit.log("critic_panel", scores=out["scores"], median=out["median"],
                       passed=out["passed"], issues=out["issues"])
@@ -190,9 +191,13 @@ def _critic_fix(llm, system, prompt, task, test_command, ws, settings, audit, re
        critic_fix_rounds спроб. Нова версія лишається, лише якщо тести зелені й бал не впав; інакше повертаємо
        робочу версію. Винятків не кидає."""
     rounds = int(getattr(settings, "critic_fix_rounds", 0) or 0)
+    from dante.config import critic_pass_mark
+    # EN: the mark from the settings (10 for real runs, the author's decision of 2026-12-20).
+    # UA: поріг із налаштувань (10 при звичайному запуску, рішення автора 20.12.2026).
+    mark = critic_pass_mark(settings)
     for rnd in range(rounds):
         try:
-            if res.critic_score is None or res.critic_score >= CRITIC_FIX_THRESHOLD or not res.critic_issues:
+            if res.critic_score is None or res.critic_score >= mark or not res.critic_issues:
                 return
             if time.monotonic() - started > settings.task_time_limit_s:
                 return

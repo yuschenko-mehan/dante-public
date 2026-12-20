@@ -12,6 +12,29 @@ import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
+# EN: the author's decision of 2026-12-20: the Critic accepts only 10 out of 10. THE one place for the mark;
+#     dante.toml critic_pass_score overrides it. / UA: рішення автора 20.12.2026: Критик приймає лише 10 з 10.
+#     ЄДИНЕ місце для порогу; critic_pass_score у dante.toml його перекриває.
+AUTHOR_CRITIC_PASS_SCORE = 10.0
+LEGACY_CRITIC_PASS_SCORE = 8.0   # EN: bare Settings() in old tests / UA: для Settings() у старих тестах
+
+
+def critic_pass_mark(settings=None) -> float:
+    """EN: the Critic pass mark: critic_pass_score from dante.toml if set; else 10 for real runs; else the old 8.
+           A real run = settings from load_settings (it always fills planner_always); bare Settings() in old tests
+           keeps 8, the same "None = on for real runs" pattern as agentic and planner_always.
+       UA: поріг Критика: critic_pass_score з dante.toml, якщо задано; інакше 10 для звичайного запуску; інакше старі 8.
+           Звичайний запуск = налаштування з load_settings (воно завжди заповнює planner_always)."""
+    v = getattr(settings, "critic_pass_score", None)
+    if v is not None:
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            pass
+    if settings is not None and getattr(settings, "planner_always", None) is not None:
+        return AUTHOR_CRITIC_PASS_SCORE
+    return LEGACY_CRITIC_PASS_SCORE
+
 
 @dataclass(frozen=True)
 class Provider:
@@ -132,13 +155,17 @@ class Settings:
 
     # New subsystems (2026-12-08): default OFF so behaviour is unchanged until enabled in dante.toml.
     # Нові підсистеми: типово ВИМКНЕНО — поведінка не змінюється, доки не ввімкнути в dante.toml.
-    critic_panel: bool = False   # loop._review: 3-critic panel (median>=8 or 2-of-3), not one critic / панель 3 критиків
+    critic_panel: bool = False   # loop._review: 3-critic panel (median>=mark or 2-of-3), not one critic / панель 3 критиків
     council: bool = False        # loop.run_task: short council before the first attempt / нарада перед спробою
     # Claude-style completion (2026-12-18). None = ON for real runs (load_settings), OFF for bare Settings() in tests.
     # Доведення задач як у Claude. None = увімкнено при звичайному запуску, вимкнено для Settings() у тестах.
     agentic: bool | None = None          # model may READ/LIST/GREP/RUN before writing / модель спершу дивиться
     agentic_rounds: int = 6              # max look-rounds per attempt / скільки разів може подивитись за спробу
     critic_fix_rounds: int | None = None  # extra attempts on the critic's notes (None -> 1) / доробка за критиком
+    # Critic pass mark (2026-12-20), read through critic_pass_mark(): None = AUTHOR_CRITIC_PASS_SCORE (10) for real runs,
+    # the old 8 for bare Settings() in tests. Set critic_pass_score in dante.toml to change it in one place.
+    # Поріг Критика (через critic_pass_mark): None = 10 при звичайному запуску, старі 8 для Settings() у тестах.
+    critic_pass_score: float | None = None
 
     # Money (see wallet.py). Paid models are never used unless allow_paid = true AND the
     # author confirms the estimated cost twice. Limits in USD; 0 = nothing may be spent.

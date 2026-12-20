@@ -12,6 +12,7 @@ What changed (2026-12-18, Claude):
 - every reply is checked by voice.check_reply; a weak local answer is rewritten by a cloud model when possible;
 - ESCALATE counts only as the last line; no time promises; the full task text is kept;
 - a coding task goes as criteria -> tests -> code (tests are written before the code).
+2026-12-20: the prompt also gets kermanych_knowledge.md (rules, decisions, roles), cut to fit a small model.
 """
 import json, os, re, subprocess, sys, time, urllib.request
 from pathlib import Path
@@ -27,6 +28,13 @@ BACKLOG = D / "train" / "backlog.json"          # EN: the Railway's task list / 
 TRAIN_LOCK = OUT / "train.lock"                 # EN: a train is on the way / UA: потяг уже в дорозі
 HISTORY = OUT / "kermanych-chat.jsonl"          # EN: the conversation / UA: розмова з автором
 HISTORY_TURNS = 12                              # EN: turns shown to the model / UA: скільки реплік бачить модель
+# EN: what Kermanych knows about DANTE (rules, decisions, roles) — in git, next to this file; optional author notes
+#     outside git. Cut to KNOWLEDGE_CHARS so it fits a small local model next to the state snapshot (2026-12-20).
+# UA: що Керманич знає про Данте (правила, рішення, ролі) — у git поруч; необов'язкові нотатки автора поза git.
+#     Обрізається до KNOWLEDGE_CHARS, щоб влазило в малу локальну модель поруч зі знімком стану.
+KNOWLEDGE = Path(__file__).with_name("kermanych_knowledge.md")
+KNOWLEDGE_LOCAL = D / "kermanych-knowledge.local.md"
+KNOWLEDGE_CHARS = 3000
 
 ALLOWED_ACTIONS = ["заповнити чергу Залізниці", "перезапустити пульт або двигун", "перевірити моделі",
                    "почистити вкладки Данте", "віддати задачу на код Залізниці", "передати питання Claude"]
@@ -154,6 +162,26 @@ def state_snapshot(out=None):
     return "\n".join(lines)
 
 
+def knowledge(max_chars=None):
+    """EN: the knowledge file (+ the author's local notes), cut at whole lines to the budget; missing -> "".
+       UA: файл знань (+ нотатки автора), обрізаний по цілих рядках до бюджету; немає файлу -> ""."""
+    budget = KNOWLEDGE_CHARS if max_chars is None else max_chars
+    parts = []
+    for p in (KNOWLEDGE, KNOWLEDGE_LOCAL):
+        try:
+            text = Path(p).read_text(encoding="utf-8").strip()
+            if text:
+                parts.append(text)
+        except Exception:
+            pass
+    out = []
+    for line in "\n\n".join(parts).splitlines():
+        if len("\n".join(out + [line])) > budget:
+            break
+        out.append(line)
+    return "\n".join(out).strip()
+
+
 def _context():
     """EN: kept for old callers. / UA: лишено для старих викликів."""
     return state_snapshot()
@@ -243,7 +271,11 @@ def to_railway(msg) -> str:
 # ---------- conversation / розмова ----------
 
 def _prompt(msg, lessons=""):
-    p = f"СТАН СИСТЕМИ (лише ці факти вважай правдою):\n{state_snapshot()}\n\n"
+    p = ""
+    k = knowledge()
+    if k:   # EN: background knowledge first, the live state below wins / UA: спершу довідка, нижче — живий стан
+        p += f"ЗНАННЯ ПРО ДАНТЕ (довідка; що відбувається зараз — у СТАНІ нижче):\n{k}\n\n"
+    p += f"СТАН СИСТЕМИ (лише ці факти вважай правдою):\n{state_snapshot()}\n\n"
     h = history()
     if h:
         p += f"ПОПЕРЕДНЯ РОЗМОВА:\n{h}\n\n"

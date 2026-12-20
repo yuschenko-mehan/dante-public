@@ -1,0 +1,24 @@
+# Instructions
+
+Determine if a word or phrase is an isogram.
+
+An isogram (also known as a "non-pattern word") is a word or phrase without a repeating letter, however spaces and hyphens are allowed to appear multiple times.
+
+Examples of isograms:
+
+- lumberjacks
+- background
+- downstream
+- six-year-old
+
+The word _isograms_, however, is not an isogram, because the s repeats.
+
+## Where to write / Куди писати
+
+Write the solution in `isogram.py` in the project root (Python 3, standard library only). The tests in `tests/` are read-only. Starting stub:
+Напиши рішення у `isogram.py` у корені проєкту (Python 3, лише стандартна бібліотека). Тести в `tests/` змінювати не можна. Заготовка:
+
+```python
+def is_isogram(phrase):
+    pass
+```

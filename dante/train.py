@@ -291,7 +291,9 @@ def critic_gate(s, free, task, built_by):
         (OUT / "activity" / "critic.txt").write_text(f"судить {task['id']}: [{', '.join(names)}]", encoding="utf-8")
     except Exception:
         pass
-    v = critic_panel.review(task.get("goal", task["id"]), code, llms, k=3)
+    from dante.config import critic_pass_mark
+    # EN: the author's mark (10 of 10 since 2026-12-20) / UA: поріг автора (10 з 10 з 20.12.2026)
+    v = critic_panel.review(task.get("goal", task["id"]), code, llms, threshold=critic_pass_mark(s), k=3)
     v["judges"] = names
     try:
         (OUT / "activity" / "critic.txt").write_text(

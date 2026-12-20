@@ -46,3 +46,7 @@ command_timeout_s = 300
 # model = "qwen2.5-coder"
 # api_key_env = "LOCAL_API_KEY"
 # paid = false
+
+# Critic pass mark (author's decision 2026-12-20: only 10 out of 10). Unset = 10.
+# Поріг Критика (рішення автора 20.12.2026: лише 10 з 10). Не задано = 10.
+# critic_pass_score = 10

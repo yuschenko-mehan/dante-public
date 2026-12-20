@@ -1,13 +1,15 @@
 """
-critic_panel.py — a panel of critics with a sane gate. TESTS are the hard gate; critics only advise.
-critic_panel.py — панель критиків з розумним гейтом. Жорсткий гейт — ТЕСТИ; критики лише радять.
+critic_panel.py — a panel of critics. TESTS are the hard gate; the panel decides whether the green code is accepted.
+critic_panel.py — панель критиків. Жорсткий гейт — ТЕСТИ; панель вирішує, чи прийняти зелений код.
 
-EN: NEVER requires 10/10 — weak local models can't reach it (they either lie "10" = false pass,
-    or never give 10 = endless fail). Pass = median score >= THRESHOLD OR at least 2 of 3 critics
-    score >= THRESHOLD. Local models are tried first to save cloud quota.
-UA: НІКОЛИ не вимагає 10/10 — слабкі локальні моделі його не дають (або брешуть «10» = фальшивий
-    прохід, або ніколи = вічний фейл). Прохід = медіана >= ПОРІГ АБО щонайменше 2 з 3 критиків >=
-    ПОРІГ. Локальні моделі перші, щоб берегти хмарну квоту.
+EN: the pass mark comes from the settings: config.critic_pass_mark(settings). The author decided on 2026-12-20
+    that the Critic accepts only 10 out of 10 (config.AUTHOR_CRITIC_PASS_SCORE). Pass = median score >= mark OR
+    at least 2 of 3 critics >= mark; with mark 10 both mean "at least 2 of 3 judges gave 10". THRESHOLD below is
+    only the fallback for callers without settings (old tests). Local models are tried first to save cloud quota.
+UA: поріг береться з налаштувань: config.critic_pass_mark(settings). Автор вирішив 20.12.2026: Критик приймає
+    лише 10 з 10. Прохід = медіана >= ПОРІГ АБО щонайменше 2 з 3 критиків >= ПОРІГ; при порозі 10 обидві умови
+    означають «щонайменше 2 з 3 суддів дали 10». THRESHOLD нижче — лише запасне значення для викликів без
+    налаштувань (старі тести). Локальні моделі перші, щоб берегти хмарну квоту.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from statistics import median
 
 from dante.critic import critic_prompt, parse_critic
 
-THRESHOLD = 8.0  # EN: advisory pass mark (never 10). / UA: порадний бал (ніколи 10).
+THRESHOLD = 8.0  # EN: fallback without settings (old tests); real runs use config.critic_pass_mark. / UA: запасний поріг.
 
 
 def panel_pass(scores, threshold: float = THRESHOLD) -> bool:

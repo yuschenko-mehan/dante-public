@@ -1,0 +1,17 @@
+# Instructions
+
+Pick the best hand(s) from a list of poker hands.
+
+See [Wikipedia][poker-hands] for an overview of poker hands.
+
+[poker-hands]: https://en.wikipedia.org/wiki/List_of_poker_hands
+
+## Where to write / Куди писати
+
+Write the solution in `poker.py` in the project root (Python 3, standard library only). The tests in `tests/` are read-only. Starting stub:
+Напиши рішення у `poker.py` у корені проєкту (Python 3, лише стандартна бібліотека). Тести в `tests/` змінювати не можна. Заготовка:
+
+```python
+def best_hands(hands):
+    pass
+```

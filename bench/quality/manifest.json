@@ -1,0 +1,133 @@
+{
+  "source": "https://github.com/exercism/python",
+  "source_commit": "9d426383a8d8657d5388575fac0510862f4eb1b7",
+  "license": "MIT (see LICENSE-EXERCISM)",
+  "hard_tier_selection": "Python exercises of the Aider polyglot benchmark (https://github.com/Aider-AI/polyglot-benchmark)",
+  "tasks": [
+    {
+      "task": "acronym",
+      "module": "acronym",
+      "tier": "easy"
+    },
+    {
+      "task": "anagram",
+      "module": "anagram",
+      "tier": "easy"
+    },
+    {
+      "task": "isogram",
+      "module": "isogram",
+      "tier": "easy"
+    },
+    {
+      "task": "luhn",
+      "module": "luhn",
+      "tier": "easy"
+    },
+    {
+      "task": "matrix",
+      "module": "matrix",
+      "tier": "easy"
+    },
+    {
+      "task": "pangram",
+      "module": "pangram",
+      "tier": "easy"
+    },
+    {
+      "task": "raindrops",
+      "module": "raindrops",
+      "tier": "easy"
+    },
+    {
+      "task": "roman-numerals",
+      "module": "roman_numerals",
+      "tier": "easy"
+    },
+    {
+      "task": "run-length-encoding",
+      "module": "run_length_encoding",
+      "tier": "easy"
+    },
+    {
+      "task": "series",
+      "module": "series",
+      "tier": "easy"
+    },
+    {
+      "task": "sublist",
+      "module": "sublist",
+      "tier": "easy"
+    },
+    {
+      "task": "word-count",
+      "module": "word_count",
+      "tier": "easy"
+    },
+    {
+      "task": "affine-cipher",
+      "module": "affine_cipher",
+      "tier": "hard"
+    },
+    {
+      "task": "book-store",
+      "module": "book_store",
+      "tier": "hard"
+    },
+    {
+      "task": "bowling",
+      "module": "bowling",
+      "tier": "hard"
+    },
+    {
+      "task": "dominoes",
+      "module": "dominoes",
+      "tier": "hard"
+    },
+    {
+      "task": "forth",
+      "module": "forth",
+      "tier": "hard"
+    },
+    {
+      "task": "list-ops",
+      "module": "list_ops",
+      "tier": "hard"
+    },
+    {
+      "task": "phone-number",
+      "module": "phone_number",
+      "tier": "hard"
+    },
+    {
+      "task": "pig-latin",
+      "module": "pig_latin",
+      "tier": "hard"
+    },
+    {
+      "task": "poker",
+      "module": "poker",
+      "tier": "hard"
+    },
+    {
+      "task": "transpose",
+      "module": "transpose",
+      "tier": "hard"
+    },
+    {
+      "task": "two-bucket",
+      "module": "two_bucket",
+      "tier": "hard"
+    },
+    {
+      "task": "variable-length-quantity",
+      "module": "variable_length_quantity",
+      "tier": "hard"
+    },
+    {
+      "task": "wordy",
+      "module": "wordy",
+      "tier": "hard"
+    }
+  ]
+}
