@@ -120,6 +120,14 @@ def _read(p: Path, limit: int = 4000) -> str:
         return ""
 
 
+def _head(p: Path, limit: int = 40000) -> str:
+    """EN: the START of a file (the summary is on top). / UA: ПОЧАТОК файлу (підсумок зверху)."""
+    try:
+        return p.read_text(encoding="utf-8", errors="replace")[:limit]
+    except Exception:
+        return ""
+
+
 def _first(paths, limit=4000) -> str:
     for p in paths:
         t = _read(p, limit)
@@ -293,6 +301,7 @@ ROLES = [
     ("training",   "Навчання",                       ["zz-train-*.txt"],                          2400,  "прогін на задачах бенчу"),
     ("testers",    "Тестувальники (3 ШІ)",           ["testers-report.md"],                       4000,  "тикають веб, ловлять брак"),
     ("publicist",  "Публіцист / Комендант",          ["publicist-report.md", "commandant-report.md"], 90000, "звіти й чистка (щодня)"),
+    ("chumak",     "Чумак (де реалізувати проєкт)",   ["chumak-report.md"], 90000, "шукає, де реалізувати проєкт, і складає план"),
 ]
 # EN: roles still in the backlog (built by the railway) — shown so nothing is invisible.
 # UA: ролі ще в бэклозі (будує залізниця) — показуємо, щоб нічого не було невидимим.
@@ -376,6 +385,8 @@ def reports_data() -> dict:
         "train": _read(train[-1], 1200) if train else "Навчання ще не лишило логів.",
         "beam": _read(OUTBOX / "dante-promin.md", 3000) or "Проміня ще немає.",
         "testers": _read(OUTBOX / "testers-report.md", 2500) or "Тестувальники ще не лишили звіту.",
+        # EN/UA: Chumak, 2026-12-20 / Чумак, 20.12.2026
+        "chumak": _head(OUTBOX / "chumak-report.md", 40000) or "Чумак ще не лишив звіту. Запуск: chumak.bat [проєкт].",
         "railway": _read(OUTBOX / "train-report.md", 3500) or "Залізниця ще не зробила жодного рейсу.",
         "selfheal": "\n".join(_read(OUTBOX / "self-heal-report.md", 200000).splitlines()[-40:]) or "Самолікування ще не звітувало.",
         "for_you": _first([D / "controller" / "for-author.md", D / "controller" / "for-claude.md"]) or DEFAULT_FOR_YOU,
@@ -749,6 +760,7 @@ a{color:var(--accent)}
   <div class="card full"><h3>💬 Розмова з Публіцистом (окремо, довга пам'ять, з доказами)</h3><div class="chat md" id="pchat" style="max-height:520px"></div>
    <div class="row"><textarea id="pin" placeholder="Питання Публіцисту… (Enter — надіслати). Він читає все, крім секретів, і показує файли-докази."></textarea><button onclick="psend()">Спитати</button></div></div>
   <div class="card full"><h3>📣 Публіцист</h3><div class="md" id="publicist">…</div></div>
+  <div class="card full"><h3>🐂 Чумак (де реалізувати проєкт і як заробити)</h3><div class="md" id="chumak">…</div></div>
   <div class="card"><h3>🛡️ Комендант</h3><div class="md" id="commandant">…</div></div>
   <div class="card"><h3>🚀 Реліз</h3><div class="md" id="release">…</div></div>
   <div class="card full"><h3>🎓 Навчання</h3><div class="md" id="train">…</div></div>
@@ -781,7 +793,7 @@ async function refresh(){try{const j=await(await fetch('/api/status')).json();
  if(j.hierarchy){const h=j.hierarchy;document.getElementById('hier').innerHTML='🏛 Ієрархія: цей вузол <b>'+esc(h.node)+'</b> — <b>'+h.role+'</b>'+(h.role=='архант'?' (центр; мурахи підключаються до нього)':(h.archant_url?' · підтримую арханта <b>'+esc(h.archant||h.archant_url)+'</b> · зв\'язок: '+(h.link?'✅ є':'❌ немає (потрібен Tailscale)'):' · <b>архант не підключений</b> — працюю автономно (мурашник через Tailscale ще не налаштовано)'));}
  document.getElementById('bar').innerHTML='<span class="pill '+(j.engine=='живий'?'ok':'warn')+'"><span class="dot'+(j.engine=='живий'?'':' off')+'"></span>рушій: '+j.engine+'</span><span class="pill">мережа: '+j.net+'</span><span class="pill">у черзі: '+j.queued+'</span><span class="pill">працює: '+j.running+'</span><span class="pill">квитки: '+j.tickets_open+'/'+j.tickets_closed+'</span><span class="pill '+(j.released?'ok':'')+'">реліз: '+(j.released?'опубл.':'—')+'</span>';
  if(j.activity){document.getElementById('activity').innerHTML=Object.entries(j.activity).map(([k,v])=>'<span><b>'+k+':</b> '+v+'</span>').join('');}}catch(e){}
- try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','commandant','release','train','beam','testers','railway','selfheal'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
+ try{const r=await(await fetch('/api/reports')).json();for(const k of ['for_you','publicist','chumak','commandant','release','train','beam','testers','railway','selfheal'])if(document.getElementById(k))document.getElementById(k).innerHTML=md(r[k]||'—');
   const t=await(await fetch('/api/tickets')).json();document.getElementById('tickets').textContent=(t.items||[]).join('\n')||'Відкритих квитків немає.';}catch(e){}}
 function esc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function inl(t){return esc(t).replace(/&lt;br\s*\/?&gt;/gi,'<br>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>');}

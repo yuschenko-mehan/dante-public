@@ -285,6 +285,11 @@ def main(argv=None) -> int:
         publicist()
     if which == "articles":
         articles(int(argv[1]) if len(argv) > 1 else 0)
+    if which == "chumak":
+        # EN: Chumak (2026-12-20): where to realise a project; not part of the daily "all".
+        # UA: Чумак (20.12.2026): де реалізувати проєкт; не входить у щоденне "all".
+        from dante import chumak
+        print(chumak.report(project=argv[1] if len(argv) > 1 else ""))
     if which in ("commandant", "all"):
         commandant()
     return 0

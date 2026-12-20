@@ -289,10 +289,12 @@ def _block_prompt(fx: str, group: list[tuple[int, dict]]) -> str:
 _HEAD_RE = re.compile(r"^\s*#{0,4}\s*(?:\*\*)?(\d{1,2})\.\s+(.+?)(?:\*\*)?\s*$")
 
 
-def parse_blocks(md: str) -> dict:
-    """EN: {n: {"title", "fields": {key: text}}} from the model's blocks. / UA: розбір блоків моделі."""
+def parse_blocks(md: str, fields: list | None = None) -> dict:
+    """EN: {n: {"title", "fields": {key: text}}} from the model's blocks. `fields` = [(key, label)], the Publicist's
+           FIELDS by default (Chumak passes its own, 2026-12-20).
+       UA: розбір блоків моделі. `fields` = [(ключ, назва)], типово FIELDS Публіциста (Чумак передає свої, 20.12.2026)."""
     items, cur = {}, None
-    labels = {label.casefold(): key for key, label in FIELDS}
+    labels = {label.casefold(): key for key, label in (fields or FIELDS)}
     for line in (md or "").splitlines():
         m = _HEAD_RE.match(line)
         # EN: a header is "## N." or "**N." (or the first numbered line); "2. ..." inside a point is a continuation.
@@ -318,9 +320,9 @@ def parse_blocks(md: str) -> dict:
     return items
 
 
-def missing_fields(item: dict | None) -> list[str]:
+def missing_fields(item: dict | None, fields: list | None = None) -> list[str]:
     f = (item or {}).get("fields", {})
-    return [label for key, label in FIELDS if len(f.get(key, "").strip()) < 3]
+    return [label for key, label in (fields or FIELDS) if len(f.get(key, "").strip()) < 3]
 
 
 def _one_line(t: str) -> str:
