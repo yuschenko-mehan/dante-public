@@ -20,6 +20,16 @@ Safety / Безпека:
       перші); платні провайдери пропускаються.
 
 Fully defensive: never raises to the caller. / Повністю захищено: не кидає винятків нагору.
+
+2026-12-20 (spec docs/SPEC-2026-12-20-testers-and-master.md, section 3):
+EN: a defect counts only with a VERBATIM quote from the artifact; it needs two quoted votes or one hard vote that a
+    second tester confirms; then the artifact is read again and the quote must still be there (reproduced). A web
+    failure is retried once; only a failure on both tries is a ticket. Every ticket has evidence and steps to
+    reproduce, and a repeat goes into the open ticket instead of a new one. The report opens with a conclusion.
+UA: брак рахується лише з ДОСЛІВНОЮ цитатою; треба два голоси з цитатою або один серйозний, який підтвердив другий
+    тестувальник; потім артефакт читається ще раз, і цитата має лишитись (відтворено). Збій веба пробується двічі;
+    квиток — лише коли обидва рази погано. Кожен квиток має докази й кроки відтворення, повтор іде у відкритий
+    квиток. Звіт починається з висновку.
 """
 from __future__ import annotations
 
@@ -42,6 +52,8 @@ CREW_SIZE = 3
 #     стільки тестувальників, АБО хтось дає серйозність>=HARD_SEVERITY.
 AGREE_MIN = 2
 HARD_SEVERITY = 4
+RETRY_WAIT_S = 5                              # EN: pause before a web retry / UA: пауза перед повтором проби веба
+_sleep = time.sleep                           # EN: patched in tests / UA: у тестах підміняється
 
 
 # ─────────────────────────── crew of models / команда моделей ───────────────────────────
@@ -206,50 +218,60 @@ def _subjects() -> list[tuple[str, str]]:
 _JSON = re.compile(r"\{.*\}", re.S)
 
 
+_CUT = "\n[…далі обрізано ТЕСТУВАЛЬНИКОМ лише для стислості — це НЕ брак Данте]"
+_TOUR_GETS = [("головна сторінка", "/"), ("стан", "/api/status"), ("звіти (картки)", "/api/reports"),
+              ("монітори агентів", "/api/monitors"), ("моделі ШІ", "/api/models"), ("вікно проєктів", "/api/projects"),
+              ("історія розмови з Публіцистом", "/api/publicist/history")]
+_TOUR_POSTS = [("чат з Керманичем", "/api/ask", {"msg": "Привіт! Що ти вмієш і як дати тобі задачу на код?"}),
+               ("розмова з Публіцистом", "/api/publicist/ask",
+                {"msg": "Дай 2 конкретні пропозиції просування ДАНТЕ з доказами."})]
+
+
+def _tour_get(base: str, title: str, path: str) -> tuple[str, str]:
+    """EN: open one page/endpoint like a person; text a judge can read. / UA: відкрити одну сторінку як людина."""
+    try:
+        st, body = _http_get(base + path, timeout=30)
+        txt = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+        if path == "/":
+            txt = re.sub(r"<script.*?</script>|<style.*?</style>", "", txt, flags=re.S)
+            txt = re.sub(r"<[^>]+>", " ", txt)
+            txt = re.sub(r"\s+", " ", txt)
+        if path.startswith("/api/") and len(txt) > 6000:
+            # EN: give the judge the STRUCTURE of big JSON (valid, complete) instead of a cut string.
+            # UA: суддям — СТРУКТУРА великого JSON (повна й валідна), а не обрізаний рядок.
+            try:
+                obj = json.loads(txt)
+                txt = "JSON валідний, повний. Ключі: " + ", ".join(obj.keys()) + "; розміри: " + ", ".join(
+                    f"{k}={len(v)}" for k, v in obj.items() if isinstance(v, (list, dict, str))) + "\nПочаток: " + txt[:3000]
+            except Exception:
+                txt = txt[:6000]
+        return (f"веб як людина: {title} ({path})", f"HTTP {st}\n{txt[:7000]}" + (_CUT if len(txt) > 7000 else ""))
+    except Exception as e:
+        return (f"веб як людина: {title} ({path})", f"НЕ ВІДКРИЛОСЬ: {e}")
+
+
+def _tour_post(base: str, title: str, path: str, obj: dict) -> tuple[str, str]:
+    """EN: ask one real question like a person. / UA: поставити одне справжнє питання як людина."""
+    try:
+        st, body = _http_post(base + path, obj, timeout=300)
+        try:
+            ans = json.loads(body).get("answer", "")
+        except Exception:
+            ans = str(body)
+        return (f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nВідповідь (HTTP {st}):\n{ans[:8000]}"
+                + (_CUT if len(ans) > 8000 else ""))
+    except Exception as e:
+        return (f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nНЕ ВІДПОВІЛО: {e}")
+
+
 def web_tour() -> list[tuple[str, str]]:
     """EN: walk the live web panel like a person: every card/endpoint, ask real questions, collect what a user sees.
        UA: пройти живу веб-панель як людина: кожна картка/ендпоінт, справжні питання, зібрати те, що бачить людина."""
     base = _web_base()
     if not base:
         return []
-    tour = []
-    gets = [("головна сторінка", "/"), ("стан", "/api/status"), ("звіти (картки)", "/api/reports"),
-            ("монітори агентів", "/api/monitors"), ("моделі ШІ", "/api/models"), ("вікно проєктів", "/api/projects"),
-            ("історія розмови з Публіцистом", "/api/publicist/history")]
-    for title, path in gets:
-        try:
-            st, body = _http_get(base + path, timeout=30)
-            txt = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
-            if path == "/":
-                txt = re.sub(r"<script.*?</script>|<style.*?</style>", "", txt, flags=re.S)
-                txt = re.sub(r"<[^>]+>", " ", txt)
-                txt = re.sub(r"\s+", " ", txt)
-            if path.startswith("/api/") and len(txt) > 6000:
-                # EN: give the judge the STRUCTURE of big JSON (valid, complete) instead of a cut string.
-                # UA: суддям — СТРУКТУРА великого JSON (повна й валідна), а не обрізаний рядок.
-                try:
-                    obj = json.loads(txt)
-                    txt = "JSON валідний, повний. Ключі: " + ", ".join(obj.keys()) + "; розміри: " + ", ".join(
-                        f"{k}={len(v)}" for k, v in obj.items() if isinstance(v, (list, dict, str))) + "\nПочаток: " + txt[:3000]
-                except Exception:
-                    txt = txt[:6000]
-            tour.append((f"веб як людина: {title} ({path})", f"HTTP {st}\n{txt[:7000]}" + ("\n[…далі обрізано ТЕСТУВАЛЬНИКОМ лише для стислості — це НЕ брак Данте]" if len(txt) > 7000 else "")))
-        except Exception as e:
-            tour.append((f"веб як людина: {title} ({path})", f"НЕ ВІДКРИЛОСЬ: {e}"))
-    posts = [("чат з Керманичем", "/api/ask", {"msg": "Привіт! Що ти вмієш і як дати тобі задачу на код?"}),
-             ("розмова з Публіцистом", "/api/publicist/ask", {"msg": "Дай 2 конкретні пропозиції просування ДАНТЕ з доказами."})]
-    for title, path, obj in posts:
-        try:
-            st, body = _http_post(base + path, obj, timeout=300)
-            try:
-                ans = json.loads(body).get("answer", "")
-            except Exception:
-                ans = str(body)
-            tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nВідповідь (HTTP {st}):\n{ans[:8000]}"
-                         + ("\n[…далі обрізано ТЕСТУВАЛЬНИКОМ лише для стислості — це НЕ брак Данте]" if len(ans) > 8000 else "")))
-        except Exception as e:
-            tour.append((f"веб як людина: {title} ({path})", f"Питання: {obj['msg']}\nНЕ ВІДПОВІЛО: {e}"))
-    return tour
+    return ([_tour_get(base, t, p) for t, p in _TOUR_GETS] +
+            [_tour_post(base, t, p, o) for t, p, o in _TOUR_POSTS])
 
 
 def _judge(llm, title: str, content: str) -> dict:
@@ -263,7 +285,9 @@ def _judge(llm, title: str, content: str) -> dict:
             f"---\n{content}\n---\n\n"
             "Відповідай САМЕ одним рядком JSON без пояснень: "
             '{\"works\": true/false, \"defect\": \"<брак або порожньо>\", '
-            '\"severity\": <1-5>, \"improvement\": \"<одне конкретне покращення>\"}')
+            '\"severity\": <1-5>, \"evidence\": \"<доказ: шматок тексту вище, скопійований ДОСЛІВНО, до 200 знаків>\", '
+            '\"improvement\": \"<одне конкретне покращення>\"}. '
+            "Брак без дослівного доказу з тексту не рахується.")
     raw = _say(llm, system, user)
     m = _JSON.search(raw)
     if m:
@@ -274,6 +298,7 @@ def _judge(llm, title: str, content: str) -> dict:
                 "defect": str(j.get("defect", "")).strip(),
                 "severity": int(j.get("severity", 0) or 0),
                 "improvement": str(j.get("improvement", "")).strip(),
+                "evidence": str(j.get("evidence", "") or "").strip()[:300],
             }
         except Exception:
             pass
@@ -281,7 +306,7 @@ def _judge(llm, title: str, content: str) -> dict:
     low = raw.lower()
     looks_bad = any(w in low for w in ("не працює", "брак", "хибн", "неповн", "обірван", "broken", "wrong", "empty"))
     return {"works": not looks_bad, "defect": raw[:200] if looks_bad else "", "severity": 3 if looks_bad else 0,
-            "improvement": ""}
+            "improvement": "", "evidence": ""}
 
 
 def _panel(title: str, content: str, crew) -> dict:
@@ -310,6 +335,300 @@ def _file_ticket(area: str, defect: str, improvement: str) -> bool:
         return False
 
 
+# ─────────────────────────── evidence, reproduction (20.12) / докази, відтворення ───────────────────────────
+
+def _flat(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[«»\"'`“”„]", "", s or "")).strip().lower()
+
+
+def quote_in(quote: str, content: str) -> bool:
+    """EN: the quote (>= 8 chars, quotes/spaces ignored) is really in the content and is not our own cut marker.
+       UA: цитата (>= 8 знаків, лапки й пробіли не важать) справді є в тексті і це не наша позначка обрізання."""
+    q = _flat(quote)
+    if len(q) < 8 or "обрізано тестувальником" in q:
+        return False
+    return q in _flat((content or "").replace(_CUT, " "))
+
+
+def _confirm(llm, title: str, content: str, verdict: dict) -> bool:
+    """EN: a second tester checks one serious defect. / UA: другий тестувальник перевіряє один серйозний брак."""
+    system = ("Ти — другий тестувальник ДАНТЕ. Колега знайшов брак. Перевір чесно: чи це справді брак у тексті "
+              "нижче, а не дрібниця чи помилка колеги. Позначка «обрізано ТЕСТУВАЛЬНИКОМ» — НЕ брак.")
+    user = (f"Результат «{title}»:\n---\n{content}\n---\n\nКолега каже: брак «{verdict.get('defect', '')}», "
+            f"доказ «{verdict.get('evidence', '')}».\nВідповідай САМЕ одним рядком JSON: "
+            '{"confirm": true/false, "why": "<коротко>"}')
+    m = _JSON.search(_say(llm, system, user, max_tokens=200))
+    if not m:
+        return False
+    try:
+        return json.loads(m.group(0)).get("confirm") is True
+    except Exception:
+        return False
+
+
+def panel_checked(subject: dict, crew) -> dict:
+    """EN: all testers judge one artifact; a vote counts only with a verbatim quote; >= AGREE_MIN quoted votes, or one
+           hard vote confirmed by another tester; then the artifact is read again and the quote must still be there.
+       UA: голос рахується лише з дослівною цитатою; треба AGREE_MIN голосів або один серйозний, підтверджений іншим
+           тестувальником; потім артефакт читається ще раз, і цитата має лишитись."""
+    title, content = subject.get("title", ""), subject.get("content", "")
+    votes, rejected = [], []
+    improvements = []
+    for name, llm in crew:
+        v = _judge(llm, title, content)
+        if v.get("improvement"):
+            improvements.append(v["improvement"])
+        if not v["defect"] or (v["works"] and v["severity"] < 2):
+            continue
+        if quote_in(v.get("evidence", ""), content):
+            votes.append((name, v))
+        else:
+            rejected.append({"tester": name, "defect": v["defect"][:200],
+                             "why": "цитати немає в тексті" if v.get("evidence") else "немає цитати-доказу"})
+    real, confirmed_by = len(votes) >= AGREE_MIN, ""
+    if not real and len(votes) == 1 and votes[0][1]["severity"] >= HARD_SEVERITY:
+        voter = votes[0][0]
+        other = next(((n, l) for n, l in crew if n != voter), None)
+        if other and _confirm(other[1], title, content, votes[0][1]):
+            real, confirmed_by = True, other[0]
+    main = max(votes, key=lambda nv: (nv[1]["severity"], len(nv[1]["defect"])))[1] if votes else None
+    reproduced = None
+    if real and main:
+        fetch = subject.get("refetch")
+        if fetch is not None:
+            try:
+                again = fetch() or ""
+            except Exception:
+                again = ""
+            reproduced = quote_in(main["evidence"], again)
+            real = reproduced
+    steps = list(subject.get("steps") or [])
+    if main:
+        steps += [f"Знайти рядок: «{main['evidence'][:200]}»", f"Що не так: {main['defect'][:200]}"]
+    return {"title": title, "real_defect": real, "defect": main["defect"] if main else "",
+            "evidence": main["evidence"] if main else "", "severity": main["severity"] if main else 0,
+            "votes": len(votes), "total": len(crew), "rejected": rejected, "reproduced": reproduced,
+            "confirmed_by": confirmed_by, "improvements": improvements, "steps": steps}
+
+
+def _check_status(st, body):
+    if st != 200:
+        return f"HTTP {st}"
+    try:
+        if json.loads(body).get("engine") == "мовчить":
+            return "рушій мовчить (серце не б'ється)"
+    except Exception:
+        return "відповідь не JSON"
+    return ""
+
+
+def _check_ok(st, body):
+    return "" if st == 200 else f"HTTP {st}"
+
+
+def _check_field(field):
+    def chk(st, body):
+        try:
+            val = (json.loads(body).get(field) or "").strip()
+        except Exception:
+            return f"HTTP {st}, відповідь не JSON"
+        if st != 200 or not val:
+            return f"HTTP {st}, {field} порожній"
+        return ""
+    return chk
+
+
+PROBES = [
+    {"check": "стан рушія", "method": "GET", "path": "/api/status", "body": None, "show": "",
+     "expected": "HTTP 200 і JSON, де рушій не мовчить", "verify": _check_status},
+    {"check": "картки звітів", "method": "GET", "path": "/api/reports", "body": None, "show": "",
+     "expected": "HTTP 200", "verify": _check_ok},
+    {"check": "відповідь Керманича", "method": "POST", "path": "/api/ask", "body": {"msg": "Коротко: що ти вмієш?"},
+     "show": '{"msg": "Коротко: що ти вмієш?"}', "expected": "HTTP 200 і непорожня відповідь (answer)",
+     "verify": _check_field("answer")},
+    {"check": "завантаження файлу", "method": "POST", "path": "/api/upload",
+     "body": {"name": "tester-probe.txt",
+              "data": "data:text/plain;base64," + base64.b64encode(b"dante tester probe").decode()},
+     "show": "файл tester-probe.txt (18 байтів тексту)", "expected": "HTTP 200 і примітка про прийняття (note)",
+     "verify": _check_field("note")},
+]
+
+
+def _probe_once(base, pr, get, post):
+    try:
+        if pr["method"] == "GET":
+            st, body = get(base + pr["path"], timeout=10)
+        else:
+            st, body = post(base + pr["path"], pr["body"], timeout=60)
+        return pr["verify"](st, body)
+    except Exception as e:
+        return f"не відповіло: {e}"
+
+
+def probe_checks(base, get=None, post=None, sleep=None):
+    """EN: every probe; a failing one is tried again after RETRY_WAIT_S. -> (reproduced, flaky), each a dict with
+           check, method, path, expected, got, steps. Only reproduced failures become tickets.
+       UA: кожна проба; збій пробується ще раз через RETRY_WAIT_S. Квиток — лише на відтворений збій."""
+    if not base:
+        return ([{"check": "порт веб-панелі", "method": "—", "path": "web-port.txt",
+                  "expected": "номер порту в C:\\DANTE\\outbox\\web-port.txt", "got": "файлу немає або він порожній",
+                  "steps": ["Відкрити C:\\DANTE\\outbox\\web-port.txt", "Очікувано: номер порту веб-панелі",
+                            "Отримано: файлу немає або він порожній",
+                            "Веб-панель, найімовірніше, не запущена (restart-web.ps1)"]}], [])
+    get, post, sleep = get or _http_get, post or _http_post, sleep or _sleep
+    first = [(pr, _probe_once(base, pr, get, post)) for pr in PROBES]
+    failing = [(pr, got) for pr, got in first if got]
+    if failing:
+        sleep(RETRY_WAIT_S)
+    bad, flaky = [], []
+    for pr, got1 in failing:
+        got2 = _probe_once(base, pr, get, post)
+        call = f"{pr['method']} {pr['path']}" + (f" з тілом {pr['show']}" if pr["show"] else "")
+        item = {"check": pr["check"], "method": pr["method"], "path": pr["path"], "expected": pr["expected"],
+                "got": got2 or got1,
+                "steps": [f"Відкрити веб-панель Данте: {base} (порт у C:\\DANTE\\outbox\\web-port.txt)", call,
+                          f"Очікувано: {pr['expected']}",
+                          f"Отримано: {got2 or got1}" + (f" (двічі, з перервою {RETRY_WAIT_S} с)" if got2 else "")]}
+        (bad if got2 else flaky).append(item)
+    if bad and len(bad) == len(PROBES):
+        # EN: everything down = one failure, not four tickets / UA: усе лежить — один збій, а не чотири квитки
+        bad = [{"check": "веб-панель не відповідає", "method": "GET/POST", "path": "/api/*",
+                "expected": "усі 4 перевірки проходять", "got": "; ".join(f"{b['path']}: {b['got']}" for b in bad),
+                "steps": [bad[0]["steps"][0]] + [f"{b['method']} {b['path']} -> {b['got']}" for b in bad] +
+                         ["Перезапустити веб (restart-web.ps1) і повторити"]}]
+    return bad, flaky
+
+
+def subjects_full(include_web: bool = True) -> list[dict]:
+    """EN: artifacts to judge, each with steps to reopen it and a way to read it again (refetch).
+       UA: артефакти для оцінки, кожен з кроками, як його відкрити, і способом перечитати."""
+    subs: list[dict] = []
+
+    def from_file(title: str, path: Path, limit: int = 1600):
+        def read():
+            t = path.read_text(encoding="utf-8", errors="ignore").strip()
+            return t[:limit] + (_CUT if len(t) > limit else "")
+        try:
+            if path.exists():
+                text = read()
+                if text.strip():
+                    subs.append({"title": title, "content": text, "refetch": read, "steps": [f"Відкрити {path}"]})
+        except Exception:
+            pass
+
+    try:
+        trains = sorted(OUT.glob("zz-train-*.txt"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if trains:
+            from_file(f"навчання ({trains[0].name})", trains[0])
+    except Exception:
+        pass
+    from_file("звіт публіциста", OUT / "publicist-report.md", limit=12000)
+    from_file("ранковий промінь", OUT / "dante-promin.md")
+    base = _web_base() if include_web else None
+    if base:
+        for t, p in _TOUR_GETS:
+            title, text = _tour_get(base, t, p)
+            subs.append({"title": title, "content": text, "refetch": (lambda p=p, t=t: _tour_get(base, t, p)[1]),
+                         "steps": [f"Відкрити в браузері {base}{p}"]})
+        for t, p, o in _TOUR_POSTS:
+            title, text = _tour_post(base, t, p, o)
+            # EN: a model answers differently each time, so no refetch / UA: модель щоразу відповідає інакше
+            subs.append({"title": title, "content": text, "refetch": None,
+                         "steps": [f"Відкрити веб-панель {base}", f"POST {p} з питанням: {o['msg']}"]})
+    return subs
+
+
+def file_web(fail: dict) -> str:
+    """EN: one ticket per reproduced web failure (fingerprint by path); a repeat goes to the open ticket.
+       UA: один квиток на відтворений збій веба (відбиток за адресою); повтор — у відкритий квиток."""
+    try:
+        from dante import master
+        from dante import tickets as T
+        return master.file_ticket(
+            f"tester:web:{fail['path']}", "tester",
+            summary=f"Веб-панель: «{fail['check']}» не працює ({fail['got']}).",
+            evidence=[f"{fail['method']} {fail['path']} -> {fail['got']}", f"Очікувано: {fail['expected']}"],
+            steps=fail.get("steps") or [],
+            diagnosis=("Причину тестувальники не ставили: вони лише двічі відтворили збій. "
+                       "Пропозиція: перевірити запуск веба (restart-web.ps1) і цей ендпоінт."),
+            fp=T.fingerprint("tester", "web", fail["path"]), status="збій відтворено двічі; причину не ставили",
+            repro=f"двічі з перервою {RETRY_WAIT_S} с")
+    except Exception:
+        return ""
+
+
+def file_defect(p: dict) -> str:
+    """EN: a confirmed defect -> ticket with the quote and steps. / UA: підтверджений брак -> квиток з цитатою й кроками."""
+    try:
+        from dante import master
+        from dante import tickets as T
+        title = re.sub(r"\(zz-train-[^)]*\)", "(навчання)", p["title"])
+        conf = f", підтвердив {p['confirmed_by']}" if p.get("confirmed_by") else ""
+        return master.file_ticket(
+            f"tester:{title[:60]}", "tester",
+            summary=f"Тестувальники: брак у «{p['title']}»: {p['defect']}",
+            evidence=[f"Цитата з результату: «{p['evidence']}»",
+                      f"Голосів з цитатою: {p.get('votes', 0)} з {p.get('total', 0)}{conf}"],
+            steps=p.get("steps") or [],
+            diagnosis="Пропозиція тестувальників: " + ((p.get("improvements") or ["—"])[0] or "—"),
+            fp=T.fingerprint("tester", title, p.get("evidence", "")),
+            status="брак підтверджено цитатою" + (" і повторним читанням" if p.get("reproduced") else ""),
+            repro="цитата є після повторного читання" if p.get("reproduced") else "не перечитувалось (відповідь моделі)")
+    except Exception:
+        return ""
+
+
+def render_report(ts, crew_names, web_bad, flaky, panels, filed_new, repeats, judged) -> str:
+    """EN: testers-report.md, conclusion first. Only confirmed defects use '❌ БРАК' or '- ❌' (autofix reads them).
+       UA: звіт, висновок першим. Лише підтверджений брак позначено '❌ БРАК' або '- ❌' (їх читає autofix)."""
+    from dante import voice
+    P = voice.plural
+    confirmed = [p for p in panels if p.get("real_defect")]
+    n = len(web_bad) + len(confirmed)
+    if n == 0:
+        head = "Тестувальники браку не знайшли: веб-панель працює"
+        head += (f", оцінено {len(panels)} {P(len(panels), ('результат', 'результати', 'результатів'))}."
+                 if panels else ".")
+        if not judged:
+            head += " Глибокої оцінки цього разу не було."
+    else:
+        bits = []
+        if filed_new:
+            bits.append(f"подали {filed_new} {P(filed_new, ('новий квиток', 'нові квитки', 'нових квитків'))}")
+        if repeats:
+            bits.append(f"{repeats} {P(repeats, ('повтор', 'повтори', 'повторів'))} дописали у відкриті квитки")
+        head = (f"Тестувальники підтвердили {n} {P(n, ('брак', 'браки', 'браків'))}: "
+                + (", ".join(bits) if bits else "квитки записати не вдалось") + ".")
+    lines = [f"# Тестувальники / Testers — {ts}", "", head, "",
+             f"**Команда:** {', '.join(crew_names) if crew_names else '(пропущено — гальмо або немає моделей)'}", "",
+             "## Жива веб-форма / live web form"]
+    if not web_bad:
+        lines.append("- ✅ всі перевірки пройшли (status, reports, ask, upload)")
+    for b in web_bad:
+        lines.append(f"- ❌ {b['check']} ({b['path']}): {b['got']}")
+    for f in flaky:
+        lines.append(f"- ⚪ {f['check']} ({f['path']}) раз не вдалось, повтор пройшов, квитка немає: {f['got']}")
+    lines += ["", "## Оцінка результатів / verdicts"]
+    if not panels:
+        lines.append("- (цього разу без глибокої оцінки)")
+    for p in panels:
+        if p.get("real_defect"):
+            lines.append(f"- ❌ БРАК — {p['title']} (голосів з цитатою: {p['votes']}/{p['total']})")
+            lines.append(f"    - що не так: {p['defect'][:300]}")
+            lines.append(f"    - цитата: «{p['evidence'][:200]}»")
+        elif p.get("votes") and p.get("reproduced") is False:
+            lines.append(f"- ⚪ не відтворено — {p['title']}: після повторного читання цитати вже немає")
+        else:
+            lines.append(f"- ✅ ок — {p['title']} (голосів з цитатою: {p.get('votes', 0)}/{p.get('total', 0)})")
+        for r in p.get("rejected") or []:
+            lines.append(f"    - ⚪ відкинуто ({r['tester']}): {r['defect'][:150]} — {r['why']}")
+    improvements = [imp for p in panels for imp in p.get("improvements") or []]
+    if improvements:
+        lines += ["", "## Пропозиції покращень / improvements"] + [f"- {imp}" for imp in improvements[:10]]
+    lines += ["", f"**Нових квитків Майстру / new tickets:** {filed_new}; повторів у відкритих / repeats: {repeats}"]
+    return "\n".join(lines) + "\n"
+
+
 # ─────────────────────────── orchestration / оркестрування ───────────────────────────
 
 def _cool_ok() -> bool:
@@ -329,65 +648,38 @@ def _cool_touch():
 
 
 def run(light: bool = False, human: bool = False) -> dict:
-    """EN: probe the web always; judge artifacts with the crew (skipped in light mode within cooldown);
-       file tickets for real defects; write the dashboard report. / UA: завжди тикаємо веб; оцінка —
-       з гальмом у light-режимі; реальний брак → квитки; пишемо звіт для дашборда."""
+    """EN: probe the web always (with a retry); judge artifacts with the crew (skipped in light mode within cooldown);
+       only reproduced web failures and confirmed, quoted defects become tickets; repeats go to the open ticket;
+       the report opens with a conclusion. / UA: веб — завжди (з повтором); оцінка — з гальмом у light-режимі;
+       квиток — лише на відтворений збій або підтверджений брак з цитатою; повтор — у відкритий квиток."""
     ts = time.strftime("%Y-%m-%d %H:%M")
-    web_bad = probe_web()
+    web_bad, flaky = probe_checks(_web_base(), get=_http_get, post=_http_post, sleep=_sleep)
     panels: list[dict] = []
-    filed = 0
+    new = rep = 0
     crew = []
     judged = human or (not light) or _cool_ok()
     if judged:
         crew = _crew()
         if crew:
-            subjects = list(_subjects()) + (web_tour() if (human or not light) else [])
-            for title, content in subjects:
-                p = _panel(title, content, crew)
+            for subject in subjects_full(include_web=(human or not light)):
+                p = panel_checked(subject, crew)
                 panels.append(p)
                 if p["real_defect"] and p["defect"]:
-                    if _file_ticket(p["title"], p["defect"], (p["improvements"] or [""])[0]):
-                        filed += 1
+                    r = file_defect(p)
+                    new, rep = new + (r == "new"), rep + (r == "repeat")
             _cool_touch()
-    # web anomalies are hard defects — file one grouped ticket / аномалії веба — теж брак, один квиток
-    if web_bad:
-        if _file_ticket("web", "Жива веб-форма дала збої:\n- " + "\n- ".join(web_bad),
-                        "Перевірити запуск веба (restart-web.ps1) і ендпоінти /api/*"):
-            filed += 1
-
-    # ── report / звіт ──
-    lines = [f"# Тестувальники / Testers — {ts}", ""]
-    lines.append(f"**Команда:** {', '.join(n for n, _ in crew) if crew else '(пропущено — гальмо або немає моделей)'}")
-    lines.append("")
-    lines.append("## Жива веб-форма / live web form")
-    lines += (["- ✅ всі перевірки пройшли (status, reports, ask, upload)"] if not web_bad
-              else [f"- ❌ {b}" for b in web_bad])
-    lines.append("")
-    lines.append("## Оцінка результатів / verdicts")
-    if panels:
-        for p in panels:
-            mark = "❌ БРАК" if p["real_defect"] else "✅ ок"
-            lines.append(f"- {mark} — {p['title']} (голосів за брак: {p['votes']}/{p['total']})")
-            if p["real_defect"] and p["defect"]:
-                lines.append(f"    - брак: {p['defect'][:300]}")
-    else:
-        lines.append("- (цього разу без глибокої оцінки)")
-    improvements = [imp for p in panels for imp in p["improvements"]]
-    if improvements:
-        lines.append("")
-        lines.append("## Пропозиції покращень / improvements")
-        for imp in improvements[:10]:
-            lines.append(f"- {imp}")
-    lines.append("")
-    lines.append(f"**Подано квитків Майстру цього разу / tickets filed:** {filed}")
+    for fail in web_bad:
+        r = file_web(fail)
+        new, rep = new + (r == "new"), rep + (r == "repeat")
+    text = render_report(ts, [n for n, _ in crew], web_bad, flaky, panels, new, rep, judged)
     try:
         OUT.mkdir(parents=True, exist_ok=True)
-        REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        REPORT.write_text(text, encoding="utf-8")
     except Exception:
         pass
-    summary = {"web_anomalies": len(web_bad), "panels": len(panels), "tickets_filed": filed, "judged": judged}
-    print(f"Тестувальники: веб-аномалій {summary['web_anomalies']}, оцінено {summary['panels']}, "
-          f"подано квитків {filed}" + ("" if judged else " (light: оцінка на гальмі)"))
+    summary = {"web_anomalies": len(web_bad), "flaky": len(flaky), "panels": len(panels), "tickets_filed": new,
+               "repeats": rep, "judged": judged}
+    print(text.split("\n")[2] + ("" if judged else " (light: оцінка на гальмі)"))
     return summary
 
 
