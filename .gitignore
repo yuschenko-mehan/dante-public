@@ -7,3 +7,4 @@ dante.toml
 models.json
 *.pyc
 chrome-dante/
+.pytest-tmp/

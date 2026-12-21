@@ -276,7 +276,12 @@ def critic_gate(s, free, task, built_by):
        UA: панель КРИТИКІВ (3 судді з ІНШИХ колій, ніж будівник) оцінює зелений код."""
     from dante import critic_panel
     folder = PROJ / task["id"]
-    code = (folder / task["steps"][0]["out"]).read_text(encoding="utf-8") if (folder / task["steps"][0]["out"]).exists() else ""
+    # EN: judge the main module, not the first step: for Kermanych tasks steps[0] is the spec (spec_<id>.md),
+    #     and the critics used to score the criteria instead of the code (found 2026-12-20).
+    # UA: судимо головний модуль, а не перший крок: у задачах Керманича steps[0] — це критерії (spec_<id>.md),
+    #     і Критик оцінював критерії замість коду (знайдено 20.12.2026).
+    main_out = folder / main_step(task).get("out", "")
+    code = main_out.read_text(encoding="utf-8") if main_out.is_file() else ""
     llms, names = [], []
     for n in railway.open_tracks([t for t in free if t not in built_by], k=len(free)):
         try:

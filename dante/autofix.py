@@ -244,14 +244,50 @@ def archive_noise() -> int:
     return len(gone)
 
 
+# EN: the same pytest set as .github/workflows/tests.yml (task B of the 2026-12-20 plan). The old
+#     `unittest discover` saw 522 of 627+ tests: pytest-style tests (plain functions) were invisible, so a red
+#     one could not block integration. Paths that are missing in this engine are skipped.
+# UA: той самий набір pytest, що й у .github/workflows/tests.yml (задача B плану 20.12.2026). Старий
+#     `unittest discover` бачив 522 тести з 627+: тести у стилі pytest (звичайні функції) були невидимі, тож
+#     червоний такий тест не міг зупинити вбудовування. Шляхи, яких у цьому рушії немає, пропускаються.
+SUITE_PATHS = ("tests", "dante/test_kermanych_route.py", "dante/test_testers.py")
+SUITE_DESELECT = ("tests/test_smoke.py::ProtectedContextFileTest::test_file_that_is_shown_and_protected_does_not_crash",)
+SUITE_NO_DISPLAY = ("tests/test_progress_move.py", "tests/test_progress_window.py")   # tkinter: Windows only
+
+
+def _suite_command(engine: Path) -> list[str]:
+    cmd = [sys.executable, "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"]
+    cmd += [p for p in SUITE_PATHS if (engine / p).exists()]
+    if not sys.platform.startswith("win"):
+        cmd += [f"--ignore={p}" for p in SUITE_NO_DISPLAY if (engine / p).exists()]
+    for node in SUITE_DESELECT:
+        cmd += ["--deselect", node]
+    return cmd
+
+
+def _red_names(out: str) -> set:
+    """EN: names of red tests from pytest's summary (and unittest's, for the fallback).
+       UA: назви червоних тестів з підсумку pytest (і unittest — для запасного шляху)."""
+    bad = set(re.findall(r"^(?:FAILED|ERROR) \S+?::(?:\w+::)*(\w+)", out, re.M))
+    bad |= set(re.findall(r"^(?:ERROR|FAIL): (\w+)", out, re.M))
+    return bad
+
+
 def _suite() -> tuple[bool, str]:
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=str(ENGINE),
-                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1500,
-                       env={**__import__("os").environ, "PYTHONPATH": str(ENGINE), "PYTHONIOENCODING": "utf-8"})
+    env = {**__import__("os").environ, "PYTHONPATH": str(ENGINE), "PYTHONIOENCODING": "utf-8"}
+    r = subprocess.run(_suite_command(ENGINE), cwd=str(ENGINE), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=1500, env=env)
     out = r.stdout + r.stderr
-    bad = set(re.findall(r"^(?:ERROR|FAIL): (\w+)", out, re.M))
+    if r.returncode != 0 and "No module named pytest" in out:
+        # EN: no pytest on this PC: the old check, so integration is not blocked forever.
+        # UA: pytest на ПК немає: стара перевірка, щоб вбудовування не стало назавжди.
+        r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=str(ENGINE),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1500, env=env)
+        out = "pytest немає, unittest | " + r.stdout + r.stderr
+    bad = _red_names(out)
     tail = out.strip().splitlines()[-3:]
-    ok = r.returncode == 0 or (bool(bad) and bad <= _baseline_fail())
+    # EN: exit code 5 = nothing collected: that is not green. UA: код 5 — нічого не зібрано, це не зелене.
+    ok = r.returncode == 0 or (r.returncode == 1 and bool(bad) and bad <= _baseline_fail())
     return ok, (" | ".join(tail) + (f" | червоні: {', '.join(sorted(bad))}" if bad else ""))[:300]
 
 
