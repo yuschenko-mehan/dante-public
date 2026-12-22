@@ -157,9 +157,85 @@ sys.exit(0 if fail == 0 and ok > 0 else 1)
 """
 
 
-def _extract_code(text: str) -> str:
-    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", text or "", re.S)
-    return ((m.group(1) if m else text) or "").strip() + "\n"
+# EN: fenced blocks with any language tag (```python, ```Python3, ```kotlin, ```rust, ``` ...); the fence lines
+#     themselves never reach the file (the PC check on 2026-12-22 found ``` wrappers saved inside files).
+# UA: блоки в огорожі з будь-якою позначкою мови; самі рядки ``` ніколи не потрапляють у файл (перевірка на ПК
+#     22.12.2026 знайшла обгортки ``` усередині збережених файлів).
+_FENCE_BLOCK = re.compile(r"^[ \t]*```[ \t]*([\w.+#-]*)[^\n]*\n(.*?)^[ \t]*```[ \t]*$", re.S | re.M)
+_LANGS = {".py": {"python", "py", "python3"}, ".rs": {"rust", "rs"}, ".kt": {"kotlin", "kt"},
+          ".md": {"markdown", "md", ""}, ".txt": {"text", "txt", ""}, ".toml": {"toml"}, ".json": {"json"},
+          ".js": {"javascript", "js"}, ".ts": {"typescript", "ts"}}
+
+
+def _code_from_answer(text: str, out: str = "") -> tuple[str, str]:
+    """EN: (code, problem). problem is "" when fine, else why the answer is unusable (e.g. cut off mid-block).
+       UA: (код, проблема). problem порожня, якщо все гаразд, інакше чому відповідь непридатна (напр. обірвана)."""
+    t = (text or "").replace("\r\n", "\n")
+    blocks = _FENCE_BLOCK.findall(t)
+    if blocks:
+        want = _LANGS.get(Path(out).suffix.lower(), set())
+        pick = [b for lang, b in blocks if lang.lower() in want] or [b for _, b in blocks]
+        code = max(pick, key=len)
+    else:
+        lines = t.strip().splitlines()
+        if lines and lines[0].lstrip().startswith("```"):
+            return "", "відповідь обірвана: блок коду не закрито"
+        code = t
+    lines = code.strip("\n").splitlines()
+    while lines and lines[0].strip().startswith("```"):     # EN: stray fence lines / UA: зайві рядки огорожі
+        lines.pop(0)
+    while lines and lines[-1].strip().startswith("```"):
+        lines.pop()
+    return "\n".join(lines).strip() + "\n", ""
+
+
+def _extract_code(text: str, out: str = "") -> str:
+    return _code_from_answer(text, out)[0]
+
+
+def _looks_like_code(code: str, out: str) -> bool:
+    """EN: Python must have def/import/class; other languages (Rust, Kotlin, ...) only a sane length.
+       UA: у Python має бути def/import/class; інші мови (Rust, Kotlin, ...) — лише розумна довжина."""
+    if len(code) < 40:
+        return False
+    if Path(out).suffix.lower() in ("", ".py"):
+        return any(k in code for k in ("def ", "import", "class "))
+    return True
+
+
+# EN: an engine file longer than this cannot be rewritten whole within the answer limit (max_tokens=3000),
+#     so the model gets the WHOLE file (up to SRC_VIEW_MAX) and answers with SEARCH/REPLACE hunks only.
+#     Before 2026-12-22 the model saw only the first 24 000 characters and rewrote the file from them.
+# UA: файл рушія, довший за це, не переписати цілком у межах відповіді (max_tokens=3000), тож модель бачить
+#     УВЕСЬ файл (до SRC_VIEW_MAX) і відповідає лише шматками SEARCH/REPLACE. До 22.12.2026 модель бачила
+#     лише перші 24 000 символів і переписувала файл з них.
+SRC_WHOLE_MAX = 9000
+SRC_VIEW_MAX = 160000
+PATCH_NOTE = ("\n\nФайл великий, тому НЕ переписуй його цілком. Відповідай ЛИШЕ шматками зміни у форматі:\n"
+              "<<<<<<< SEARCH\n(рядки, скопійовані з файлу ДОСЛІВНО, що зустрічаються рівно один раз)\n=======\n"
+              "(нові рядки)\n>>>>>>> REPLACE\nСкільки завгодно шматків, без пояснень і без ```.")
+
+
+def _src_view(text: str) -> str:
+    if len(text) <= SRC_VIEW_MAX:
+        return text
+    half = SRC_VIEW_MAX // 2
+    return (text[:half] + "\n# ... [середину не показано через розмір; її не редагуй] ...\n" + text[-half:])
+
+
+def _apply_patch_answer(src_text: str, answer: str, name: str) -> tuple[str, str]:
+    """EN: (new full text, problem). UA: (новий повний текст, проблема)."""
+    from dante import edits
+    body = (answer or "").replace("\r\n", "\n")
+    body = "\n".join(l for l in body.splitlines() if not l.strip().startswith("```")) + "\n"
+    try:
+        hunks = edits.parse_hunks(body)
+        new = edits.apply_hunks(src_text, hunks, name)
+    except ValueError as e:
+        return "", f"латка не лягла: {str(e)[:120]}"
+    if new == src_text:
+        return "", "латка нічого не змінила"
+    return new, ""
 
 
 def _provider(s, name):
@@ -190,9 +266,14 @@ def make_worker(s, task):
         crew = list(crew)[idx % max(1, len(crew)):] + list(crew)[:idx % max(1, len(crew))]
         user = st["user"]
         src = task.get("src")                                # EN: engine file to fix / UA: файл рушія для виправлення
+        src_text, patch_mode = "", False
         if src and Path(src).exists() and step_id == main_step(task).get("id"):
-            user += f"\n\nПоточний {Path(src).name} (виправ САМЕ його, збережи публічний API):\n```python\n" \
-                    f"{Path(src).read_text(encoding='utf-8', errors='ignore')[:24000]}\n```"
+            src_text = Path(src).read_text(encoding="utf-8", errors="ignore")
+            patch_mode = len(src_text) > SRC_WHOLE_MAX
+            user += (f"\n\nПоточний {Path(src).name} ({len(src_text)} символів; виправ САМЕ його, збережи публічний "
+                     f"API):\n```{_fence(Path(src).name)}\n{_src_view(src_text) if patch_mode else src_text}\n```")
+            if patch_mode:
+                user += PATCH_NOTE
         for dep in st.get("needs", []):                      # EN: pick up previous results / UA: підхопити попереднє
             f = folder / steps[dep]["out"]
             if f.exists():
@@ -228,12 +309,22 @@ def make_worker(s, task):
                 continue
             if st.get("kind") == "spec":                      # EN: criteria are text / UA: критерії — текст
                 code = (r.content or "").strip() + "\n"
+                if code.lstrip().startswith("```"):           # EN: a wrapped spec / UA: критерії в огорожі
+                    code = _extract_code(code, "spec.md")
                 if len(code) < 80:
                     TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: критерії надто короткі")
                     continue
+            elif patch_mode:
+                code, problem = _apply_patch_answer(src_text, r.content, Path(src).name)
+                if problem:
+                    TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: {problem}")
+                    continue
             else:
-                code = _extract_code(r.content)
-            if st.get("kind") != "spec" and (len(code) < 40 or ("def " not in code and "import" not in code)):
+                code, problem = _code_from_answer(r.content, st["out"])
+                if problem:
+                    TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: {problem}")
+                    continue
+            if st.get("kind") != "spec" and not _looks_like_code(code, st["out"]):
                 TRACE.append(f"  ✗ {task['id']}/{step_id} @ {name}: відповідь — не код")
                 continue
             folder.mkdir(parents=True, exist_ok=True)
