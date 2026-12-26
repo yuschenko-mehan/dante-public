@@ -168,8 +168,11 @@ def install(zip_bytes: bytes, app_dir: Path, backup_dir: Path) -> list[str]:
                 continue
 
             # Backup existing file if present / Резервне копіювання існуючого файлу, якщо він є
-            if target_path.exists():
-                backup_path = backup_dir / rel_path
+            # EN: never overwrite a backup that is already there: after a failed or repeated install the file on disk
+            #     may already be the new one, and the first backup is the only copy of the original.
+            # UA: наявну резервну копію не перезаписуємо: після збою чи повтору на диску вже може лежати новий файл.
+            backup_path = backup_dir / rel_path
+            if target_path.exists() and not backup_path.exists():
                 backup_path.parent.mkdir(parents=True, exist_ok=True)
                 backup_path.write_bytes(target_path.read_bytes())
 
@@ -179,6 +182,16 @@ def install(zip_bytes: bytes, app_dir: Path, backup_dir: Path) -> list[str]:
             written.append(rel_path)
 
         return sorted(written)
+
+
+def latest_backup(root: Path) -> Path | None:
+    """The backup folder of the newest version, compared as numbers (2026.12.17.10 is newer than 2026.12.17.9).
+    Тека резервної копії найновішої версії; версії порівнюються як числа, а не як текст."""
+    root = Path(root)
+    dirs = [d for d in root.iterdir() if d.is_dir()] if root.exists() else []
+    if not dirs:
+        return None
+    return max(dirs, key=lambda d: (parse_version(d.name), d.stat().st_mtime, d.name))
 
 
 def rollback(app_dir: Path, backup_dir: Path) -> int:
@@ -278,5 +291,14 @@ def run_update(app_dir: Path, local_version: str, *, install_now: bool, fetch_js
         return "offline"
     if not verify(data, sha):
         return "bad-checksum"
-    install(data, app_dir, app_dir / "update-backup" / local_version)
+    backup = app_dir / "update-backup" / local_version
+    try:
+        install(data, app_dir, backup)
+    except Exception:
+        # EN: half-written update -> put the old files back. UA: оновлення записалось наполовину -> повертаємо старе.
+        try:
+            rollback(app_dir, backup)
+        except Exception:
+            pass
+        return "install-failed"
     return f"installed {rel['version']}"
