@@ -352,7 +352,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
     from dante import contest as _K, contest_run as _CR
     import datetime as _dt
     _today = _dt.date.today().isoformat()
-    if not _dry and (getattr(args, "contest", False) or _G.contest_enabled()) and _CR.used_today(_CR.USAGE_FILE, _today) < _K.DEFAULTS["per_day"]:
+    # EN: --no-contest wins over the switch in contest.json (tests and scripts must not spend real model quota or
+    #     write contest-usage.json; the release gate hit live models on 26.12). UA: --no-contest сильніший за
+    #     перемикач у contest.json (тести й скрипти не мають витрачати квоту справжніх моделей).
+    _no_contest = bool(getattr(args, "no_contest", False))
+    if not _dry and not _no_contest and (getattr(args, "contest", False) or _G.contest_enabled()) \
+            and _CR.used_today(_CR.USAGE_FILE, _today) < _K.DEFAULTS["per_day"]:
         from dataclasses import replace as _rep
         from dante.llm import build_llm as _bl
         names = [p.name for p in s.active_providers() if not p.backup][: _K.DEFAULTS["max_models"]]
@@ -537,6 +542,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-critic", action="store_true", help="switch the critic off for this run / вимкнути критика")
     r.add_argument("--no-teacher", action="store_true", help="switch the Academy off / вимкнути Академію")
     r.add_argument("--contest", action="store_true", help="several models at once, the critic picks the best / кілька моделей одразу")
+    r.add_argument("--no-contest", action="store_true",
+                   help="no contest for this run, even when the switch is on / без конкурсу в цьому запуску")
     r.set_defaults(func=_cmd_run)
     c = sub.add_parser("collect", help="code from an AI conversation -> project / код з розмови зі ШІ -> проєкт")
     c.add_argument("--from", dest="src", required=True, help="conversation file (text / Markdown)")
