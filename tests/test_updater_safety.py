@@ -104,5 +104,24 @@ class UpdaterSafety(unittest.TestCase):
         self.assertEqual(self.read("a"), "from 10")
 
 
+
+class KeepLocalState(unittest.TestCase):
+    """An update must not replace what this PC wrote for itself (its hardware, window place, contest counter,
+    lessons). Оновлення не замінює місцевий стан цього ПК."""
+
+    def test_local_state_files_survive_an_update(self):
+        names = ["lessons.json", "idle.json", "contest.json", "contest-usage.json", "critic.json", "ui.json",
+                 "progress-pos.json", "hw.json", "train.last"]
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d)
+            for n in names:
+                (app / n).write_text("mine", encoding="utf-8")
+            z = make_zip({**{n: "author's" for n in names}, "dante/a.py": "new"})
+            written = U.install(z, app, app / "update-backup" / "1.0")
+            self.assertEqual(written, ["dante/a.py"])
+            for n in names:
+                self.assertEqual((app / n).read_text(encoding="utf-8"), "mine", n)
+
+
 if __name__ == "__main__":
     unittest.main()

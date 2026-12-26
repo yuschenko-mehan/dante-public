@@ -26,6 +26,14 @@ KEEP = {
     "contest.json",
     "settings.json",
     "github.json",
+    # EN: local state each PC writes for itself; a release zip carries the author's copy of them.
+    # UA: місцевий стан, який кожен ПК пише сам; у релізному zip лежить копія з ПК автора.
+    "contest-usage.json",
+    "critic.json",
+    "ui.json",
+    "progress-pos.json",
+    "hw.json",
+    "train.last",
 }
 
 
