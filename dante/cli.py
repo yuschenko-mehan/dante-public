@@ -610,21 +610,21 @@ def _cmd_update(args) -> int:
         print("Автовстановлення оновлень / auto install: " + ("увімкнено / on" if pol["auto_install"] else "вимкнено / off"))
         return 0
     if args.action == "rollback":
-        root = app / "update-backup"
-        dirs = sorted(d for d in root.iterdir() if d.is_dir()) if root.exists() else []
-        if not dirs:
+        last = U.latest_backup(app / "update-backup")
+        if last is None:
             print("Немає резервної копії / no backup")
             return 1
-        print(f"Повернуто файлів / files restored: {U.rollback(app, dirs[-1])}")
+        print(f"Повернуто файлів / files restored: {U.rollback(app, last)}")
         return 0
     res = U.run_update(app, D.__build__, install_now=args.action == "install")
     notes = {"up-to-date": "у вас найновіша версія", "offline": "немає зв'язку з GitHub",
-             "bad-checksum": "файл пошкоджений або підмінений — нічого не встановлено"}
+             "bad-checksum": "файл пошкоджений або підмінений — нічого не встановлено",
+             "install-failed": "встановлення не вдалося — старі файли повернуто"}
     head = res.split()[0]
     extra = notes.get(head) or ("є нова версія — встановити: python -m dante update install" if head == "available"
                                 else "встановлено; відкат: python -m dante update rollback")
     print(f"{res}  ({extra})")
-    return 0
+    return 1 if head == "install-failed" else 0
 
 
 def _cmd_lessons(args) -> int:
