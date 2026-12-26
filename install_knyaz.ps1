@@ -96,6 +96,7 @@ try {
 W "=== Knyaz guard (pult + web self-heal, every 15 min, no windows) ==="
 try {
   Copy-Item (Join-Path $PKG "knyaz_guard.py") (Join-Path $BASE "knyaz_guard.py") -Force
+  Copy-Item (Join-Path $PKG "knyaz_update4.py") (Join-Path $BASE "knyaz_update4.py") -Force   # the guard starts it from $BASE
   $pyw = (Get-Command pythonw -ErrorAction SilentlyContinue).Source; if (-not $pyw) { $pyw = "pythonw" }
   schtasks /create /tn "DANTE-Knyaz-guard" /tr "`"$pyw`" `"$BASE\knyaz_guard.py`"" /sc minute /mo 15 /f 2>&1 | % { W $_ }
   $su = [Environment]::GetFolderPath("Startup")
