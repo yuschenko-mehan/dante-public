@@ -104,7 +104,12 @@ def cycle():
             new = re.search(r'__version__ = "([^"]+)"', raw).group(1)
             cur = re.search(r'__version__ = "([^"]+)"', open(PKG + r'\dante\__init__.py', encoding='utf-8').read()).group(1)
             if tuple(map(int, new.split('.'))) > tuple(map(int, cur.split('.'))):
-                subprocess.Popen('start "" pythonw C:\\DANTE\\knyaz_update4.py', shell=True, cwd=r'C:\DANTE')
+                # EN: the installer may not have put the updater next to the guard -> use the repo copy.
+                # UA: інсталятор міг не покласти оновлювач поруч зі сторожем -> беремо копію з репозиторію.
+                upd = r'C:\DANTE\knyaz_update4.py'
+                if not os.path.isfile(upd):
+                    upd = PKG + r'\knyaz_update4.py'
+                subprocess.Popen(f'start "" pythonw "{upd}"', shell=True, cwd=r'C:\DANTE')
                 log(f'update {cur} -> {new} started')
             else:
                 log(f'version {cur} is current')
