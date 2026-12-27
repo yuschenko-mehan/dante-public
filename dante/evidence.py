@@ -57,13 +57,20 @@ SOURCES = (
     "outbox/models-check.json",
     "evidence/master.csv",
     "master/railway.json",
+    "dante/selftest.txt",             # EN: python -m dante selftest (selftest.bat) / UA: самоперевірка
+    "outbox/eye-benchmark.jsonl",     # EN: Eye (reader) accuracy log / UA: журнал точності «Ока»
 )
+BENCH_GLOB = "bench/results/bench-*.csv"   # EN: newest training bench / UA: найсвіжіший бенч навчання
+EXTRA_LIST = "evidence/extra-sources.txt"  # EN: more files, one relative path or glob per line / UA: додаткові файли
+MAX_EXTRA = 20
 NEVER = ("keys.txt", "keys.json", ".env", "panel-token.txt", "wallet")   # EN: never copied / UA: ніколи
 MAX_BYTES = 2_000_000
 METRICS = "metrics-v2.csv"
 METRIC_COLS = ("date", "time", "jobs_done_24h", "job_errors_24h", "train_tasks", "train_green",
                "train_accepted", "critic_runs", "critic_accepted", "critic_median_of_medians",
-               "master_tickets_total", "master_needs_claude", "sources_found")
+               "master_tickets_total", "master_needs_claude", "sources_found",
+               "selftest_tests", "selftest_all_passed", "bench_ok", "bench_fail", "bench_na", "bench_configs",
+               "jobs_resumed_24h", "eye_samples")
 
 _SECRET = re.compile(
     r"(sk-[A-Za-z0-9_\-]{12,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gsk_[A-Za-z0-9]{20,}"
@@ -139,6 +146,58 @@ def parse_master_csv(text: str) -> dict:
     return {"total": len(rows), "needs_claude": sum((r.get("needs_claude") or "").strip() == "yes" for r in rows)}
 
 
+def parse_selftest(text: str) -> dict:
+    """EN: tests run and the overall verdict of `python -m dante selftest`. / UA: скільки тестів і вердикт."""
+    runs = [int(n) for n in re.findall(r"Ran (\d+) tests?", text)]
+    verdict = True if "ALL PASSED" in text else (False if "PROBLEMS FOUND" in text else None)
+    if not runs and verdict is None:
+        return {}
+    return {"tests": sum(runs) if runs else None, "all_passed": verdict}
+
+
+def parse_bench(text: str) -> dict:
+    """EN: per-config OK / FAIL / N/A from a bench CSV (N/A = no model answered, not a failure),
+    the same summary the old collector kept in training.json.
+    UA: OK / FAIL / N/A на кожну конфігурацію з CSV бенча (N/A — жодна модель не відповіла, це не провал)."""
+    out = {}
+    for r in csv.DictReader(io.StringIO(text)):
+        c = (r.get("config") or "").strip()
+        if not c:
+            continue
+        d = out.setdefault(c, {"OK": 0, "FAIL": 0, "N/A": 0})
+        if (r.get("success") or "").strip() == "1":
+            d["OK"] += 1
+        elif (r.get("llm_failed") or "").strip() == "1":
+            d["N/A"] += 1
+        else:
+            d["FAIL"] += 1
+    return out
+
+
+def _extra_paths(root: Path) -> list:
+    """EN: files listed in evidence/extra-sources.txt, only inside root, never secrets.
+    UA: файли з evidence/extra-sources.txt, лише всередині кореня, без таємниць."""
+    lst = root / EXTRA_LIST
+    if not lst.is_file():
+        return []
+    rr = root.resolve()
+    found = []
+    for line in _read(lst).splitlines():
+        pat = line.strip().replace("\\", "/")
+        if not pat or pat.startswith("#") or pat.startswith("/") or ":" in pat or ".." in pat.split("/"):
+            continue
+        for f in sorted(root.glob(pat)):
+            try:
+                rel = f.resolve().relative_to(rr).as_posix()
+            except (ValueError, OSError):
+                continue
+            if f.is_file() and not _blocked(rel) and rel not in SOURCES and rel not in found:
+                found.append(rel)
+            if len(found) >= MAX_EXTRA:
+                return found
+    return found
+
+
 def _exit_code(txt: Path):
     first = _read(txt).splitlines()[:1]
     m = re.match(r"EXIT (-?\d+)", first[0]) if first else None
@@ -203,7 +262,10 @@ def snapshot(root, out, now: float | None = None) -> dict:
     manifest = {"date": day, "taken": time.strftime("%Y-%m-%d %H:%M:%S", lt), "root": "<DANTE_ROOT>",
                 "files": {}, "missing": []}
     texts = {}
-    for rel in SOURCES:
+    benches = sorted(root.glob(BENCH_GLOB))
+    bench_rel = benches[-1].relative_to(root).as_posix() if benches else None
+    wanted = list(SOURCES) + ([bench_rel] if bench_rel else []) + _extra_paths(root)
+    for rel in wanted:
         src = root / rel
         if _blocked(rel) or not src.is_file():
             manifest["missing"].append(rel)
@@ -226,8 +288,10 @@ def snapshot(root, out, now: float | None = None) -> dict:
 
     jobs = job_ledger(root, now)
     crit = parse_critic(texts.get("outbox/train-report.md", ""))
+    bench = parse_bench(texts.get(bench_rel, "")) if bench_rel in texts else {}
     derived = {
         "jobs.csv": _csv_text(jobs, ["finished", "job", "kind", "lane", "exit"]),
+        "training.json": json.dumps(bench, ensure_ascii=False, indent=1),
         "critic.csv": _csv_text([dict(r, date=day) for r in crit],
                                 ["date", "task", "n_judges", "judges", "scores", "median", "accepted"]),
     }
@@ -249,7 +313,18 @@ def snapshot(root, out, now: float | None = None) -> dict:
         "critic_median_of_medians": _median([r["median"] for r in crit]),
         "master_tickets_total": mc.get("total"), "master_needs_claude": mc.get("needs_claude"),
         "sources_found": len(texts),
+        "selftest_tests": None, "selftest_all_passed": None,
+        "bench_ok": sum(v["OK"] for v in bench.values()) if bench else None,
+        "bench_fail": sum(v["FAIL"] for v in bench.values()) if bench else None,
+        "bench_na": sum(v["N/A"] for v in bench.values()) if bench else None,
+        "bench_configs": len(bench) if bench else None,
+        # EN: jobs re-queued after a blackout or crash (resume.py adds "-retry") / UA: повтори після відключення
+        "jobs_resumed_24h": sum(1 for j in jobs if "-retry" in j["job"]) if done_dir_ok else None,
+        "eye_samples": sum(1 for ln in texts["outbox/eye-benchmark.jsonl"].splitlines() if ln.strip())
+        if "outbox/eye-benchmark.jsonl" in texts else None,
     }
+    st = parse_selftest(texts.get("dante/selftest.txt", ""))
+    row["selftest_tests"], row["selftest_all_passed"] = st.get("tests"), st.get("all_passed")
     manifest["metrics"] = row
     mtext = json.dumps(manifest, ensure_ascii=False, indent=1)
     (snap / "MANIFEST.json").write_text(mtext, encoding="utf-8")

@@ -35,8 +35,22 @@ class T(unittest.TestCase):
         (self.root / "evidence" / "master.csv").write_text(
             "time,source,kind,needs_claude\n1,a,log,yes\n2,b,log,no\n3,c,log,yes\n", encoding="utf-8")
         (self.root / "dante" / "keys.txt").write_text("GROQ=gsk_secretsecretsecretsecret", encoding="utf-8")
+        (self.root / "dante" / "selftest.txt").write_text(
+            "=== 1. Unit tests ===\nRan 424 tests in 9.1s\nOK\n  OK    gui\n  FAIL  web\nRESULT: PROBLEMS FOUND\n", encoding="utf-8")
+        (ob / "eye-benchmark.jsonl").write_text('{"ok": true}\n{"ok": false}\n\n', encoding="utf-8")
+        res = self.root / "bench" / "results"
+        res.mkdir(parents=True)
+        head = "config,task,run,success,attempts,seconds,prompt_tokens,completion_tokens,models,llm_failed,error\n"
+        (res / "bench-20261201-010000.csv").write_text(head + "old,t1,1,1,1,1,0,0,m,0,\n", encoding="utf-8")
+        (res / "bench-20261227-010000.csv").write_text(head + "gemini,t1,1,1,1,1,0,0,g,0,\ngemini,t2,1,0,3,1,0,0,g,0,x\n"
+                                                       "groq,t1,1,0,1,1,0,0,q,1,429\n", encoding="utf-8")
+        cad = self.root / "proby" / "cad"
+        cad.mkdir(parents=True)
+        (cad / "cad-scores.json").write_text('{"01": 10.0}', encoding="utf-8")
+        (self.root / "evidence" / "extra-sources.txt").write_text(
+            "# extra\nproby/*/cad-scores.json\n../outside.txt\ndante/keys.txt\nC:/Windows/x.txt\n", encoding="utf-8")
         self.now = time.time()
-        for name, code in (("a-ok", 0), ("b-bad", 1), ("zz-train-1", 0)):
+        for name, code in (("a-ok", 0), ("b-bad", 1), ("zz-train-1", 0), ("c-ok-retry1", 0)):
             j = self.root / "inbox" / "done" / f"{name}.json"
             j.write_text(json.dumps({"kind": "cmd", "lane": "evidence", "command": "secret-command C:/Users/me"}),
                          encoding="utf-8")
@@ -59,7 +73,8 @@ class T(unittest.TestCase):
 
     def test_snapshot_row_and_manifest(self):
         row = E.snapshot(self.root, self.out, now=self.now)
-        self.assertEqual(row["jobs_done_24h"], 3)          # old job outside the window
+        self.assertEqual(row["jobs_done_24h"], 4)          # old job outside the window
+        self.assertEqual(row["jobs_resumed_24h"], 1)
         self.assertEqual(row["job_errors_24h"], 1)
         self.assertEqual((row["train_tasks"], row["train_green"], row["train_accepted"]), (3, 2, 1))
         self.assertEqual((row["critic_runs"], row["critic_accepted"]), (2, 1))
@@ -72,6 +87,23 @@ class T(unittest.TestCase):
         self.assertIn("outbox/durations.json", man["missing"])
         self.assertNotIn(str(self.root), json.dumps(man))   # no machine paths
 
+    def test_old_collector_facts_are_covered(self):
+        """Everything the old collector measured (selftest, training bench, power-loss retries, Eye samples,
+        extra files like cad-scores) is in the new snapshot. / Усе, що міряв старий збирач, є і в новому."""
+        row = E.snapshot(self.root, self.out, now=self.now)
+        self.assertEqual((row["selftest_tests"], row["selftest_all_passed"]), (424, False))
+        self.assertEqual((row["bench_ok"], row["bench_fail"], row["bench_na"], row["bench_configs"]), (1, 1, 1, 2))
+        self.assertEqual(row["eye_samples"], 2)
+        snap = self.out / "snapshots" / row["date"]
+        tr = json.loads((snap / "training.json").read_text(encoding="utf-8"))
+        self.assertEqual(tr["gemini"], {"OK": 1, "FAIL": 1, "N/A": 0})
+        self.assertNotIn("old", tr)                         # newest bench only
+        man = json.loads((snap / "MANIFEST.json").read_text(encoding="utf-8"))
+        sources = {v["source"] for v in man["files"].values()}
+        self.assertIn("proby/cad/cad-scores.json", sources)
+        self.assertNotIn("dante/keys.txt", sources)
+        self.assertFalse(any("outside" in x or "Windows" in x for x in sources))
+
     def test_unknown_is_empty_not_zero(self):
         empty = Path(self.tmp.name) / "EMPTY"
         empty.mkdir()
@@ -82,6 +114,8 @@ class T(unittest.TestCase):
         self.assertEqual(rows[-1]["jobs_done_24h"], "")
         self.assertEqual(rows[-1]["critic_runs"], "")
         self.assertEqual(rows[-1]["sources_found"], "0")
+        self.assertEqual(rows[-1]["selftest_tests"], "")
+        self.assertEqual(rows[-1]["bench_ok"], "")
 
     def test_no_secrets_no_commands(self):
         row = E.snapshot(self.root, self.out, now=self.now)
