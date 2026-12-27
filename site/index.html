@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DANTE — an open agentic website for a free AI program builder</title>
+  <meta name="description" content="DANTE is a free, open source program builder for ordinary PCs. Watch a simulated DANTE run, check your project plan and find grants, with an assistant that runs in your browser.">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="js/app.js"></script>
+  <script type="module" src="site.js"></script>
+</head>
+<body>
+  <header class="hero">
+    <p class="kicker">Open agentic website · Worldwide Agentic Web spec</p>
+    <h1>DANTE</h1>
+    <p class="lead">A free, open source program builder for an ordinary Windows PC. It plans a task, writes code with free AI models, tests it, sends it to a panel of AI judges and repairs its own failures.</p>
+    <p class="by">Built and directed by Mykola Yushchenko, a vocational college teacher from Ukraine. <a href="https://github.com/yuschenko-mehan/dante-public">Source code (GNU AGPL-3.0)</a></p>
+    <nav class="jump"><a href="#simulation">Simulation</a> · <a href="#plan">Plan checker</a> · <a href="#funding">Funding</a> · <a href="#assistant">Ask DANTE</a></nav>
+  </header>
+
+  <main>
+    <section id="about" aria-labelledby="about-heading">
+      <h2 id="about-heading">The team inside DANTE</h2>
+      <p>DANTE is not one chatbot. It is a team of roles that check each other, running on free model quotas and the PC itself.</p>
+      <ul id="roles-list" class="roles"></ul>
+    </section>
+
+    <section id="simulation" aria-labelledby="sim-heading">
+      <h2 id="sim-heading">Watch a simulated DANTE run</h2>
+      <p class="note"><strong>Simulation.</strong> No AI model is called here. The steps follow DANTE's real pipeline: criteria, tests before code, repairs until green, the Critic's judges, and integration only after the full test suite passes. Models, counts and scores are illustrative.</p>
+      <div class="row">
+        <label for="sim-task">Task</label>
+        <select id="sim-task"></select>
+        <button id="sim-run" type="button">Run simulation</button>
+      </div>
+      <p id="sim-summary" role="status"></p>
+      <ol id="sim-steps" class="steps"></ol>
+    </section>
+
+    <section id="plan" aria-labelledby="plan-heading">
+      <h2 id="plan-heading">Turn an idea into a plan the Critic accepts</h2>
+      <p>The same rule DANTE follows: no plan goes forward without a clear goal, a user, a first step and a date. Your plan stays in this browser.</p>
+      <form id="plan-form" class="plan">
+        <label for="plan-idea">Idea</label>
+        <textarea id="plan-idea" maxlength="600" rows="3" placeholder="What should it do, and for whom?"></textarea>
+        <label for="plan-audience">Who will use it</label>
+        <input id="plan-audience" maxlength="200" placeholder="e.g. second-year electrician students">
+        <label for="plan-first-step">First step this week</label>
+        <input id="plan-first-step" maxlength="300">
+        <label for="plan-deadline">Deadline</label>
+        <input id="plan-deadline" type="date">
+        <label for="plan-budget">Budget in USD (0 = free tools only)</label>
+        <input id="plan-budget" type="number" min="0" step="1" value="0">
+        <div class="row">
+          <button id="plan-check" type="button">Check plan</button>
+          <button id="plan-save" type="submit">Save plan</button>
+          <button id="plan-clear" type="button" class="quiet">Clear saved plan</button>
+        </div>
+      </form>
+      <p id="plan-result" role="status"></p>
+      <p><strong>Saved plan:</strong> <span id="plan-saved"></span></p>
+    </section>
+
+    <section id="funding" aria-labelledby="funding-heading">
+      <h2 id="funding-heading">Grants and contests DANTE's Chumak found</h2>
+      <p>Checked on <span id="funding-checked"></span>. Always confirm a deadline on the official page before applying.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Program</th><th>Amount</th><th>Deadline</th><th>AI-assisted code</th><th></th></tr></thead>
+          <tbody id="funding-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+      <h2 id="assistant-heading">Ask DANTE</h2>
+      <p>DANTE's Navigator answers about the project, runs the simulation for you, finds funding and sends your plan to the Critic.</p>
+      <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below, with your own key. Nothing here is sent to DANTE's author.</p>
+      <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+      <div id="agent-app">
+        <div data-ns-slot="header"></div>
+        <div class="assistant-panels">
+          <div data-ns-slot="chat"></div>
+          <div data-ns-slot="agents"></div>
+        </div>
+        <div data-ns-slot="settings"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>DANTE · GNU AGPL-3.0 · <a href="https://github.com/yuschenko-mehan/dante-public">github.com/yuschenko-mehan/dante-public</a> · Agent network: <a href="agent-manifest.json">agent-manifest.json</a></p>
+  </footer>
+</body>
+</html>

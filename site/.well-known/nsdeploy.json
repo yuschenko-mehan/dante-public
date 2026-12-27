@@ -1,0 +1,17 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "dante_navigator",
+      "front_man": "dante_navigator",
+      "aliases": [
+        "dante_navigator"
+      ],
+      "url": "dante_navigator"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

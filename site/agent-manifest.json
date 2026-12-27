@@ -1,0 +1,84 @@
+{
+  "brand": "DANTE Navigator",
+  "networks": [
+    {
+      "name": "dante_navigator",
+      "front_man": "dante_navigator",
+      "hocon": "./dante_navigator.network.json",
+      "description": "Ask about DANTE, watch a simulated DANTE run, find grants and get your project plan checked by DANTE's Critic.",
+      "tags": [
+        "agentified-website",
+        "developer-tools",
+        "open-source",
+        "education",
+        "ukraine"
+      ],
+      "sample_queries": [
+        "What is DANTE and who made it?",
+        "Run the simulation for the Ohm's law calculator and explain each step.",
+        "Which grants can one person apply to if the code was written with AI help?",
+        "Check my plan: an app that tests electrician students on Ohm's law, for second-year students, first step: write ten questions, deadline in two months, budget 0.",
+        "Start DANTE on my PC and build the app for me."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Local agents and page-local actions only."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "dante_navigator",
+    "front_man": "dante_navigator",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#1d4ed8"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "dante_navigator",
+        "front_man": "dante_navigator",
+        "aliases": [
+          "dante_navigator"
+        ],
+        "url": "dante_navigator"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_dante_facts",
+      "get_funding_options",
+      "get_page_state",
+      "run_simulation",
+      "check_plan",
+      "save_plan"
+    ]
+  }
+}

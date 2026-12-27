@@ -1,0 +1,11 @@
+{
+  "networks": [
+    {
+      "name": "dante_navigator"
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "module": "./bridge-actions.js"
+  }
+}
