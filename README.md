@@ -11,6 +11,10 @@ passes work to a Critic, heals its own failures and publishes its own releases. 
 Repo: https://github.com/yuschenko-mehan/dante-public · Повний посібник для будь-якого ШІ / full guide for any AI:
 [AI-CONTROL.md](AI-CONTROL.md)
 
+Сайт / Website: https://yuschenko-mehan.github.io/dante-public/ · Ліцензія / License: GNU AGPL-3.0 ([LICENSE](LICENSE)) ·
+Підтримати / Support: [funding.json](funding.json) ([FLOSS/fund](https://floss.fund)) · Автор / Author: Mykola Yushchenko,
+[ORCID 0000-0002-0401-3787](https://orcid.org/0000-0002-0401-3787)
+
 ---
 
 ## 1. Що вміє (перевірено) / What it can do (verified)

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Mykola Yushchenko",
+    "email": "yuschenko86@gmail.com",
+    "description": "I teach theory to future car mechanics and electricians at a vocational college in Ukraine. I am not a professional programmer: I took a C++ course during postgraduate studies. I designed DANTE, wrote its specifications and decide what it builds; I review and test every change. AI models write much of the code under my direction, while the idea, the architecture and the control stay with me. ORCID: https://orcid.org/0000-0002-0401-3787",
+    "webpageUrl": {
+      "url": "https://github.com/yuschenko-mehan"
+    }
+  },
+  "projects": [
+    {
+      "guid": "dante",
+      "name": "DANTE",
+      "description": "DANTE is a free, open source program builder for an ordinary Windows PC, made for people without paid AI subscriptions or powerful hardware. It coordinates free cloud AI models, local Ollama models and the PC itself. Give it a task and it plans the work, writes the code, runs the tests and hands the result to the Critic, a panel of AI judges from other models. When something breaks, it repairs itself with a full test run and automatic rollback. The author talks to DANTE and supervises its job queue in a local web dashboard, in Ukrainian or English. Safety is written into the code: DANTE never types passwords, never spends money and never deletes anything without the author.",
+      "webpageUrl": {
+        "url": "https://yuschenko-mehan.github.io/dante-public/"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/yuschenko-mehan/dante-public",
+        "wellKnown": "https://github.com/yuschenko-mehan/dante-public/blob/main/.well-known/funding-manifest-urls"
+      },
+      "licenses": [
+        "spdx:AGPL-3.0-only"
+      ],
+      "tags": [
+        "ai",
+        "llm",
+        "agents",
+        "developer-tools",
+        "code-generation",
+        "testing",
+        "windows",
+        "ukrainian",
+        "local-first",
+        "automation"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "contact",
+        "type": "other",
+        "address": "yuschenko86@gmail.com",
+        "description": "Write to this address for bank transfer details (an account in Ukraine)."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "dante-year-2027",
+        "status": "active",
+        "name": "DANTE development, 2027",
+        "description": "One year of part-time work: installer and first-run guide for non-programmers, a safe sandbox for model-written code, a test suite that runs on Windows in CI, English documentation, and a laptop/second-PC mode.",
+        "amount": 25000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": [
+          "contact"
+        ]
+      }
+    ]
+  }
+}
