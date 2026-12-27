@@ -27,7 +27,8 @@ from pathlib import Path
 from dante import publicist as P
 from dante import voice
 
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
+D = ROOT
 
 # EN: five directions; 1 is Ukraine, 2-5 are the world. / UA: п'ять напрямків; 1 — Україна, 2-5 — світ.
 DIRECTIONS = [

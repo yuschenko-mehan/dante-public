@@ -23,7 +23,8 @@ from pathlib import Path
 
 from dante import kharakternyk_money as M
 
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
+D = ROOT
 
 DIIA_FOP = "https://diia.gov.ua/services/reyestraciya-fop"
 SRC_G3 = M.TAX_2026["sources"]["deadlines group 3: declaration 40 days, payment 10 days after"]

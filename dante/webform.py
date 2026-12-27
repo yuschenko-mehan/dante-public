@@ -727,7 +727,7 @@ def role_run(key: str, data: dict) -> str:
     project = str((data or {}).get("project", "")).strip()[:80]
     about = str((data or {}).get("about", "")).strip()[:3000]
     if project and not re.fullmatch(r"[\w .-]+", project) or ".." in project:
-        return "Не запускаю: назва проєкту — лише літери, цифри, пробіл, крапка, дефіс, як тека в C:\\DANTE\\projects."
+        return "Не запускаю: назва проєкту — лише літери, цифри, пробіл, крапка, дефіс, як тека в projects кореня Данте."
     with _ROLE_LOCK:
         if role_running(key):
             return f"Уже збираю звіт {cfg['title']}а; коли закінчу, він з'явиться у вікні."

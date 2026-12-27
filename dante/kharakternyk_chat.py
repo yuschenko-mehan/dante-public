@@ -24,7 +24,7 @@ PART = 6000
 
 RULES = ("Як працюєш у розмові:\n"
          "- Висновок першим. Спираєшся на ФАКТИ перед питанням (їх порахував код), файли-докази й пам'ять розмови. "
-         "Якщо потрібен файл, напиши окремим рядком [READ: шлях] (шлях відносно C:\\DANTE) і більше нічого. Не "
+         "Якщо потрібен файл, напиши окремим рядком [READ: шлях] (шлях відносно кореня Данте) і більше нічого. Не "
          "вигадуй шляхів.\n"
          "- Суми податків і грошей бери лише з ФАКТІВ: код рахує їх двічі. Сам податків не рахуй і ставок не вигадуй; "
          "якщо цифри немає — скажи, яку команду запустити (kharakternyk.bat гроші, календар, декларація). Ставки й "
@@ -51,7 +51,7 @@ def evidence(root) -> str:
     """EN: fresh facts before every question. / UA: свіжі факти перед кожним питанням."""
     root = Path(root)
     out = root / "outbox"
-    parts = ["ФАЙЛИ-ДОКАЗИ, які можна просити рядком [READ: шлях] (шляхи відносно C:\\DANTE): "
+    parts = ["ФАЙЛИ-ДОКАЗИ, які можна просити рядком [READ: шлях] (шляхи відносно кореня Данте): "
              "outbox/kharakternyk-report.md, outbox/kharakternyk-money.md, outbox/kharakternyk-apps.md, "
              "outbox/kharakternyk/waiting.md, outbox/chumak-report.md, money/ledger.jsonl"]
     for rel in ("kharakternyk-report.md", "kharakternyk-money.md", "kharakternyk-apps.md", "kharakternyk/waiting.md"):

@@ -36,7 +36,8 @@ from pathlib import Path
 
 from dante import voice
 
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
+D = ROOT
 OUT = D / "outbox"
 ART = OUT / "publicist-articles"
 REPORT = OUT / "publicist-report.md"

@@ -29,7 +29,8 @@ from pathlib import Path
 from dante import publicist as P
 from dante import voice
 
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
+D = ROOT
 DEFAULT_APPS = [
     {"key": "poruch", "name": "Poruch"},
     {"key": "polychat", "name": "PolyChat"},

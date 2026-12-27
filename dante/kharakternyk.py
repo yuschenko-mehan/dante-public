@@ -37,7 +37,8 @@ from dante import kharakternyk_money as M
 from dante import publicist as P
 from dante import voice
 
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
+D = ROOT
 TOKEN_ENV = "DANTE_GITHUB_TOKEN"
 CHECKED = "Claude, 20.12.2026"
 
@@ -653,7 +654,7 @@ def report(root: Path = D, name: str = "", say=None, fetch=P.check_url, rate=Non
         return {"passed": 0, "total": 0, "blockers": [], "targets": [], "stopped": 0, "mykola": 0}
     if a["missing"]:
         _write_report(root, None, f"# Характерник — {title} — {day}\n\nЯ не знайшов теки проєкту «{title}» ({a['folder']}). "
-                                  f"Поклади проєкт у C:\\DANTE\\projects\\{title} і запусти ще раз.\n")
+                                  f"Поклади проєкт у {root / 'projects' / title} і запусти ще раз.\n")
         return {"passed": 0, "total": 0, "blockers": [], "targets": [], "stopped": 0, "mykola": 0}
     say = say or P._default_say()
     keys, unmatched = targets(root, name)

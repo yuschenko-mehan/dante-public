@@ -26,7 +26,8 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
+D = ROOT
 CURRENCIES = ("UAH", "USD", "EUR")
 KINDS = {"дохід": "income", "income": "income", "витрата": "expense", "expense": "expense"}
 CENT = Decimal("0.01")
