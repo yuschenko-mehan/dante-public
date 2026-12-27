@@ -1,7 +1,8 @@
 ﻿# DANTE "Князь" installer for a second PC (AutoCAD workstation). Robust + fully logged.
 # Встановлення Данте-"Князя" на другий ПК. Стійке, з повним логом для розбору помилок.
 $ErrorActionPreference = "Continue"
-$BASE = "C:\DANTE"
+# DANTE_ROOT: where to install (default C:\DANTE) / куди встановлювати (типово C:\DANTE)
+$BASE = if ($env:DANTE_ROOT) { $env:DANTE_ROOT.Trim('"') } else { "C:\DANTE" }
 $PKG  = Join-Path $BASE "dante"            # repo clones here (package is $PKG\dante)
 $REPO = "https://github.com/yuschenko-mehan/dante-public"
 New-Item -ItemType Directory -Force -Path $BASE | Out-Null

@@ -24,8 +24,9 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 OUT = D / "outbox"
 CHK = OUT / "models-check.json"
 REMOVED = D / "train" / "models-removed.json"
@@ -215,7 +216,7 @@ def local_fixes(s) -> list[str]:
     except Exception:
         ch = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
         if Path(ch).exists():
-            subprocess.Popen([ch, "--remote-debugging-port=9333", r"--user-data-dir=C:\DANTE\chrome-dante", "--no-first-run",
+            subprocess.Popen([ch, "--remote-debugging-port=9333", f"--user-data-dir={D / 'chrome-dante'}", "--no-first-run",
                               "--no-default-browser-check", "--disable-background-timer-throttling",
                               "--disable-renderer-backgrounding", "--start-minimized", "https://chatgpt.com"])
             notes.append("Chrome Данте для Писаря: піднято (згорнуто)")

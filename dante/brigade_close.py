@@ -21,8 +21,9 @@ import re
 import shutil
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 FIXES = D / "master" / "fixes"
 CLOSED = FIXES / "closed"
 NEEDS = FIXES / "needs-claude"

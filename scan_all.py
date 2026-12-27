@@ -2,7 +2,21 @@
 Claude, 2026-12-03. Fails closed: a single real hit aborts the whole push."""
 import re, sys
 from pathlib import Path
-PUB = Path(r"C:\DANTE\public\dante-public")
+# EN: Dante root (today C:\DANTE): DANTE_ROOT, or the folder of this script if it sits next to
+#     <root>\dante, or the folder above the repo. UA: корінь Данте: DANTE_ROOT, або тека цього скрипта,
+#     якщо він лежить поруч із <root>\dante, або тека над репозиторієм. Див. dante/paths.py.
+def _dante_root():
+    import os as _o
+    from pathlib import Path as _P
+    v = (_o.environ.get("DANTE_ROOT") or "").strip().strip('"')
+    if v:
+        return _P(v)
+    here = _P(__file__).resolve().parent
+    return here if (here / "dante" / "dante" / "__init__.py").is_file() else here.parent
+
+
+ROOT = _dante_root()
+PUB = ROOT / "public" / "dante-public"
 PATTERNS = [
     r"sk-[A-Za-z0-9]{20,}", r"AIza[0-9A-Za-z_\-]{30,}",
     r"gh[pousr]_[A-Za-z0-9]{30,}", r"xox[baprs]-[A-Za-z0-9-]{10,}",

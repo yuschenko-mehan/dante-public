@@ -16,8 +16,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from dante.paths import ROOT
 
-DIR = Path(r"C:\DANTE\outbox\pisar")
+DIR = ROOT / "outbox" / "pisar"
 TASKS = DIR / "tasks.json"
 CHATS = DIR / "chats.json"
 MARK = "⟦від ДАНТЕ⟧"

@@ -10,9 +10,23 @@ UA: 1) пульт/веб упали -> підняти; 2) від батареї 
     призупинено (причина «battery»); від мережі -> як було, підтримку відновлено, лише якщо призупиняли ми;
     3) раз на добу: на GitHub новіша версія -> самооновлення knyaz_update4.py (з відкатом)."""
 import ctypes, json, os, re, subprocess, sys, time, urllib.request
+# EN: Dante root (today C:\DANTE): DANTE_ROOT, or the folder of this script if it sits next to
+#     <root>\dante, or the folder above the repo. UA: корінь Данте: DANTE_ROOT, або тека цього скрипта,
+#     якщо він лежить поруч із <root>\dante, або тека над репозиторієм. Див. dante/paths.py.
+def _dante_root():
+    import os as _o
+    from pathlib import Path as _P
+    v = (_o.environ.get("DANTE_ROOT") or "").strip().strip('"')
+    if v:
+        return _P(v)
+    here = _P(__file__).resolve().parent
+    return here if (here / "dante" / "dante" / "__init__.py").is_file() else here.parent
 
-PKG = r'C:\DANTE\dante'
-OUT = r'C:\DANTE\outbox'
+
+ROOT = _dante_root()
+
+PKG = str(ROOT / 'dante')
+OUT = str(ROOT / 'outbox')
 IDLE = PKG + r'\idle.json'
 IDLE_AC = PKG + r'\idle-ac.json'
 STATE = OUT + r'\knyaz-guard-state.json'
@@ -106,10 +120,10 @@ def cycle():
             if tuple(map(int, new.split('.'))) > tuple(map(int, cur.split('.'))):
                 # EN: the installer may not have put the updater next to the guard -> use the repo copy.
                 # UA: інсталятор міг не покласти оновлювач поруч зі сторожем -> беремо копію з репозиторію.
-                upd = r'C:\DANTE\knyaz_update4.py'
+                upd = str(ROOT / 'knyaz_update4.py')
                 if not os.path.isfile(upd):
                     upd = PKG + r'\knyaz_update4.py'
-                subprocess.Popen(f'start "" pythonw "{upd}"', shell=True, cwd=r'C:\DANTE')
+                subprocess.Popen(f'start "" pythonw "{upd}"', shell=True, cwd=str(ROOT))
                 log(f'update {cur} -> {new} started')
             else:
                 log(f'version {cur} is current')

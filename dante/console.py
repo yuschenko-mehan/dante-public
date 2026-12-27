@@ -24,9 +24,10 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
 # --- paths / шляхи -----------------------------------------------------------
-D = Path(r"C:\DANTE")
+D = ROOT
 INBOX = D / "inbox"
 OUTBOX = D / "outbox"
 FIXES = D / "master" / "fixes"
@@ -168,7 +169,8 @@ def cmd_build(arg: str) -> None:
     # EN: plan (critic improves it) then do, all in the project folder, behind tests.
     # UA: план (критик покращує) і виконати, у папці проєкту, за тестами.
     g = goal.replace('"', "'")
-    command = (f'set PYTHONPATH=C:\\DANTE\\dante && cd /d C:\\DANTE\\dante && '
+    repo = D / "dante"
+    command = (f'set PYTHONPATH={repo} && cd /d "{repo}" && '
                f'python -m dante plan --project "{folder}" --goal "{g}" --yes && '
                f'python -m dante do --project "{folder}"')
     stamp = time.strftime("zc-build-%Y%m%d-%H%M%S.json")

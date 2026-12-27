@@ -29,8 +29,9 @@ import re
 import time
 import urllib.request
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 OUT = D / "outbox"
 REPORT = OUT / "testers-report.md"
 COOLDOWN = OUT / "testers-last.json"      # EN: throttle for the LLM judging / UA: гальмо для оцінки ШІ
@@ -60,7 +61,7 @@ def _crew(k: int = CREW_SIZE):
         import json as _j
         from pathlib import Path as _P
         try:
-            chk = _j.loads((_P(r"C:\DANTE\outbox") / "models-check.json").read_text(encoding="utf-8"))
+            chk = _j.loads((ROOT / "outbox" / "models-check.json").read_text(encoding="utf-8"))
         except Exception:
             chk = {}
         def _rank(p):

@@ -3,6 +3,9 @@ param(
     [string]$Text = "Данте завершив завдання",   # message / повідомлення
     [string]$ResultFile = ""                      # job result whose first line is shown / файл результату
 )
+# DANTE_ROOT: the Dante folder (today C:\DANTE); default = the folder above this script's repo.
+# DANTE_ROOT: тека Данте (зараз C:\DANTE); типово — тека над репозиторієм цього скрипта.
+$DR = if ($env:DANTE_ROOT) { $env:DANTE_ROOT.Trim('"') } else { Split-Path $PSScriptRoot -Parent }
 $line = ""
 if ($ResultFile -and (Test-Path $ResultFile)) {
     $line = (Get-Content -Path $ResultFile -TotalCount 1 -Encoding UTF8)
@@ -10,7 +13,7 @@ if ($ResultFile -and (Test-Path $ResultFile)) {
 $msg = $Text
 if ($line) { $msg = "$Text`n$line" }
 # Remember for Claude: one line per notification / Запис для Claude: один рядок на сповіщення
-Add-Content -Path "C:\DANTE\outbox\notifications.log" -Value ((Get-Date -Format s) + "  " + ($msg -replace "`n", " | ")) -Encoding UTF8
+Add-Content -Path (Join-Path $DR "outbox\notifications.log") -Value ((Get-Date -Format s) + "  " + ($msg -replace "`n", " | ")) -Encoding UTF8
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Media.SystemSounds]::Asterisk.Play()

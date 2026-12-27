@@ -17,8 +17,9 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-STATE = Path(r"C:\DANTE") / "master" / "railway.json"
+STATE = ROOT / "master" / "railway.json"
 COOLDOWN_S = 3600   # EN: skip a rate-limited model for 1 hour / UA: пропускати на годину
 
 
