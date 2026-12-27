@@ -14,8 +14,9 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-_DEFAULT_STATE = Path(r"C:\DANTE") / "master" / "cloud-budget.json"
+_DEFAULT_STATE = ROOT / "master" / "cloud-budget.json"
 _DEFAULT_LIMIT = 300  # EN: cloud calls/day; tune to the tightest free tier. / UA: хмарних викликів/добу.
 
 

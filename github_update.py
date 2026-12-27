@@ -2,12 +2,26 @@
 Оновлення GitHub з ВОРОТАМИ сканера ключів. Claude, 2026-12-03. Ключі ніколи не заливаються."""
 import subprocess, sys, time
 from pathlib import Path
+# EN: Dante root (today C:\DANTE): DANTE_ROOT, or the folder of this script if it sits next to
+#     <root>\dante, or the folder above the repo. UA: корінь Данте: DANTE_ROOT, або тека цього скрипта,
+#     якщо він лежить поруч із <root>\dante, або тека над репозиторієм. Див. dante/paths.py.
+def _dante_root():
+    import os as _o
+    from pathlib import Path as _P
+    v = (_o.environ.get("DANTE_ROOT") or "").strip().strip('"')
+    if v:
+        return _P(v)
+    here = _P(__file__).resolve().parent
+    return here if (here / "dante" / "dante" / "__init__.py").is_file() else here.parent
+
+
+ROOT = _dante_root()
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
-D = Path(r"C:\DANTE"); SRC = D / "dante"; PUB = D / "public" / "dante-public"
+D = ROOT; SRC = D / "dante"; PUB = D / "public" / "dante-public"
 def run(cmd, timeout=1800, cwd=SRC):
     r = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=timeout,

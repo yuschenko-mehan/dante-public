@@ -21,8 +21,9 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 FLAG = D / "outbox" / "archant-paused.flag"   # EN: present = paused / UA: є файл = пауза
 
 

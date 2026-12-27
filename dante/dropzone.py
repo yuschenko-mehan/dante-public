@@ -5,10 +5,11 @@ to C:\\DANTE\\drop and a pult job is written; file_intake then reads/analyses th
 Windows: лише ctypes, без додаткових пакетів. Файли копіюються в C:\\DANTE\\drop і пишеться завдання пульту."""
 import json, os, shutil, sys, time
 from pathlib import Path
+from dante.paths import ROOT
 
-DROP = Path(r"C:\DANTE\drop")
-INBOX = Path(r"C:\DANTE\inbox")
-JOB_CMD = r"cd /d C:\DANTE\dante & python C:\DANTE\proby\intake\drop_run.py"
+DROP = ROOT / "drop"
+INBOX = ROOT / "inbox"
+JOB_CMD = f'cd /d "{ROOT / "dante"}" & python "{ROOT / "proby" / "intake" / "drop_run.py"}"'
 
 
 def _get_free_name(drop_dir: Path, filename: str) -> str:
@@ -171,7 +172,7 @@ def enable(widget, on_status=None) -> bool:
     def got(files):
         try:
             r = handle_drop(files)
-            msg = (f"Прийнято файлів: {len(r['copied'])} — звіти будуть у C:\\DANTE\\drop\\out / "
+            msg = (f"Прийнято файлів: {len(r['copied'])} — звіти будуть у {DROP / 'out'} / "
                    f"{len(r['copied'])} file(s) taken, reports in drop\\out")
         except Exception as e:
             msg = f"Не вдалося прийняти файли / drop failed: {e}"

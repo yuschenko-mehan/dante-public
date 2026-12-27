@@ -4,7 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dante import progress_window as W
+try:  # EN: the window needs Tk; headless Linux / CI has none -> skip, not a collection error
+    import tkinter  # noqa: F401  UA: без Tk (сервер, CI) модуль пропускаємо, а не падаємо при зборі
+except ImportError:  # pragma: no cover
+    raise unittest.SkipTest("tkinter is not installed / tkinter не встановлено")
+
+from dante import progress_window as W  # noqa: E402
 
 
 class Move(unittest.TestCase):

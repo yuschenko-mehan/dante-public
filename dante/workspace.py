@@ -16,22 +16,40 @@ class UnsafePathError(ValueError):
     pass
 
 
+def _key(parts) -> tuple[str, ...]:
+    """EN: how Windows compares names: case does not matter and trailing dots/spaces are dropped
+    (".GIT", ".git." and ".git" are one folder). UA: як порівнює Windows: регістр не важить, кінцеві крапки й
+    пробіли відкидаються."""
+    return tuple(part.rstrip(". ").casefold() for part in parts if part not in ("", "."))
+
+
 class Workspace:
     def __init__(self, root: Path, protected: tuple[str, ...] = ()):
         self.root = root.resolve()
-        self.protected = tuple(PurePosixPath(p) for p in protected)
+        # EN: "--protect tests\x.py" from a Windows prompt must protect tests/x.py too.
+        # UA: шлях із зворотними скісними (Windows) теж має захищати файл.
+        self.protected = tuple(PurePosixPath(p.replace("\\", "/")) for p in protected)
+        self._protected_keys = tuple(k for k in (_key(p.parts) for p in self.protected) if k)
         self._backup: dict[Path, str | None] = {}
+
+    def _is_protected(self, parts) -> bool:
+        key = _key(parts)
+        return any(key[: len(prot)] == prot for prot in self._protected_keys)
 
     def resolve(self, rel: str) -> Path:
         p = PurePosixPath(rel.replace("\\", "/"))
-        if p.is_absolute() or ".." in p.parts or not p.parts or ":" in p.parts[0]:
+        # EN: a colon anywhere is a drive letter or a hidden NTFS stream (file.py:x) -> refuse.
+        # UA: двокрапка будь-де — це диск або прихований потік NTFS -> відмова.
+        if p.is_absolute() or ".." in p.parts or not p.parts or any(":" in part for part in p.parts):
             raise UnsafePathError(f"Path not allowed: {rel}")
-        for prot in self.protected:
-            if p == prot or prot in p.parents:
-                raise UnsafePathError(f"Protected path: {rel}")
+        if self._is_protected(p.parts):
+            raise UnsafePathError(f"Protected path: {rel}")
         full = (self.root / Path(*p.parts)).resolve()
         if self.root != full and self.root not in full.parents:
             raise UnsafePathError(f"Path escapes project: {rel}")
+        # EN: a link inside the project may point into a protected folder. UA: посилання може вести в захищене.
+        if full != self.root and self._is_protected(full.relative_to(self.root).parts):
+            raise UnsafePathError(f"Protected path: {rel}")
         return full
 
     def check(self, edits: list[FileEdit]) -> None:

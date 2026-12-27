@@ -1,11 +1,14 @@
 # Live test of DANTE's Reader in a real browser (separate DANTE profile, your normal Chrome is not touched).
+# DANTE_ROOT: the Dante folder (today C:\DANTE); default = the folder above this script's repo.
+# DANTE_ROOT: тека Данте (зараз C:\DANTE); типово — тека над репозиторієм цього скрипта.
+$DR = if ($env:DANTE_ROOT) { $env:DANTE_ROOT.Trim('"') } else { Split-Path $PSScriptRoot -Parent }
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 $log = Join-Path $PSScriptRoot "reader-live-test.txt"
 "=== Reader live test $(Get-Date -Format s) ===" | Out-File $log -Encoding utf8
 function W($m) { $m | Out-File $log -Append -Encoding utf8; Write-Host $m }
 $reader = (Resolve-Path "..\proby\reader").Path
-$profile = "C:\DANTE\chrome-dante"
+$profile = Join-Path $DR "chrome-dante"
 $port = 9333
 $browser = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
              "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe") |

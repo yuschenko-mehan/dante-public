@@ -352,7 +352,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
     from dante import contest as _K, contest_run as _CR
     import datetime as _dt
     _today = _dt.date.today().isoformat()
-    if not _dry and (getattr(args, "contest", False) or _G.contest_enabled()) and _CR.used_today(_CR.USAGE_FILE, _today) < _K.DEFAULTS["per_day"]:
+    # EN: --no-contest wins over the switch in contest.json (tests and scripts must not spend real model quota or
+    #     write contest-usage.json; the release gate hit live models on 26.12). UA: --no-contest сильніший за
+    #     перемикач у contest.json (тести й скрипти не мають витрачати квоту справжніх моделей).
+    _no_contest = bool(getattr(args, "no_contest", False))
+    if not _dry and not _no_contest and (getattr(args, "contest", False) or _G.contest_enabled()) \
+            and _CR.used_today(_CR.USAGE_FILE, _today) < _K.DEFAULTS["per_day"]:
         from dataclasses import replace as _rep
         from dante.llm import build_llm as _bl
         names = [p.name for p in s.active_providers() if not p.backup][: _K.DEFAULTS["max_models"]]
@@ -541,6 +546,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-critic", action="store_true", help="switch the critic off for this run / вимкнути критика")
     r.add_argument("--no-teacher", action="store_true", help="switch the Academy off / вимкнути Академію")
     r.add_argument("--contest", action="store_true", help="several models at once, the critic picks the best / кілька моделей одразу")
+    r.add_argument("--no-contest", action="store_true",
+                   help="no contest for this run, even when the switch is on / без конкурсу в цьому запуску")
     r.set_defaults(func=_cmd_run)
     c = sub.add_parser("collect", help="code from an AI conversation -> project / код з розмови зі ШІ -> проєкт")
     c.add_argument("--from", dest="src", required=True, help="conversation file (text / Markdown)")
@@ -607,21 +614,21 @@ def _cmd_update(args) -> int:
         print("Автовстановлення оновлень / auto install: " + ("увімкнено / on" if pol["auto_install"] else "вимкнено / off"))
         return 0
     if args.action == "rollback":
-        root = app / "update-backup"
-        dirs = sorted(d for d in root.iterdir() if d.is_dir()) if root.exists() else []
-        if not dirs:
+        last = U.latest_backup(app / "update-backup")
+        if last is None:
             print("Немає резервної копії / no backup")
             return 1
-        print(f"Повернуто файлів / files restored: {U.rollback(app, dirs[-1])}")
+        print(f"Повернуто файлів / files restored: {U.rollback(app, last)}")
         return 0
     res = U.run_update(app, D.__build__, install_now=args.action == "install")
     notes = {"up-to-date": "у вас найновіша версія", "offline": "немає зв'язку з GitHub",
-             "bad-checksum": "файл пошкоджений або підмінений — нічого не встановлено"}
+             "bad-checksum": "файл пошкоджений або підмінений — нічого не встановлено",
+             "install-failed": "встановлення не вдалося — старі файли повернуто"}
     head = res.split()[0]
     extra = notes.get(head) or ("є нова версія — встановити: python -m dante update install" if head == "available"
                                 else "встановлено; відкат: python -m dante update rollback")
     print(f"{res}  ({extra})")
-    return 0
+    return 1 if head == "install-failed" else 0
 
 
 def _cmd_lessons(args) -> int:

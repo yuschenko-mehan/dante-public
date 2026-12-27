@@ -23,13 +23,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
 from dante import railway, relay, voice
 from dante.verify_guard import condense_output, guard_test_rewrite
 from dante.config import load_settings
 from dante.llm import LLMError, OpenAICompatibleLLM, QuotaExhausted as LLMQuota
 
-D = Path(r"C:\DANTE")
+D = ROOT
 OUT = D / "outbox"
 PROJ = D / "projects"
 BACKLOG = D / "train" / "backlog.json"     # EN: optional extra tasks / UA: необов'язкові додаткові задачі
@@ -106,7 +107,7 @@ def _act(text: str) -> None:
 # UA: вбудований міні-прогонщик тестів — коли pytest нема на вузлі (без завантажень).
 MINI_RUNNER = r"""
 import sys, os, types, inspect, tempfile, traceback, pathlib, importlib, importlib.util
-folder = sys.argv[1]; sys.path.insert(0, folder); sys.path.append(r"C:\DANTE\dante"); os.chdir(folder)
+folder = sys.argv[1]; sys.path.insert(0, folder); os.environ.get("DANTE_REPO") and sys.path.append(os.environ["DANTE_REPO"]); os.chdir(folder)
 try:
     import pytest
 except ImportError:
@@ -255,7 +256,7 @@ def verify(task):
         return False, "тестів ще немає", ""
     try:
         import os as _os
-        env = dict(_os.environ, PYTHONPATH=str(folder) + _os.pathsep + r"C:\DANTE\dante")
+        env = dict(_os.environ, PYTHONPATH=str(folder) + _os.pathsep + str(D / "dante"), DANTE_REPO=str(D / "dante"))
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"],
                            cwd=str(folder), capture_output=True, text=True, timeout=180, env=env)
         out = (r.stdout or "") + (r.stderr or "")
@@ -263,7 +264,7 @@ def verify(task):
             last = out.strip().splitlines()[-1:] or ["(нема виводу)"]
             return r.returncode == 0, "pytest: " + last[0][:160], out[-1500:]
         r = subprocess.run([sys.executable, "-c", MINI_RUNNER, str(folder)],
-                           cwd=str(folder), capture_output=True, text=True, timeout=180)
+                           cwd=str(folder), capture_output=True, text=True, timeout=180, env=env)
         out = (r.stdout or "") + (r.stderr or "")
         first = (out.strip().splitlines() or ["(нема виводу)"])[0]
         return r.returncode == 0, "міні-прогонщик: " + first[:160], out[-1500:]
@@ -522,7 +523,7 @@ def _run() -> int:
         rep.append(f"Критик: {crit_line}")
         if not green and details:
             rep.append("```\n" + details[-700:] + "\n```")
-        rep.append(f"Чернетки: C:\\DANTE\\projects\\{task['id']}\\")
+        rep.append(f"Чернетки: {D / 'projects' / task['id']}")
         rep.append("")
         _act(f"{task['id']}: {cp.get('status')}, тести {'зелені' if green else 'червоні'}")
     # EN: 1-3 human sentences on top, conclusion first. / UA: 1-3 людські речення вгорі, висновок першим.

@@ -18,8 +18,9 @@ import json, os, re, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 from dante import voice
+from dante.paths import ROOT
 
-D = Path(os.environ.get("DANTE_HOME", r"C:\DANTE"))
+D = ROOT
 OUT = D / "outbox"
 OLLAMA = "http://127.0.0.1:11434/api/generate"
 ASK_CLAUDE = D / "controller" / "ask-claude.md"

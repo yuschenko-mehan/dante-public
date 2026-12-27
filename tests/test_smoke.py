@@ -614,7 +614,7 @@ class ProtectedContextFileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "_make_llm", lambda s, t: fake):
             (Path(d) / "lib.py").write_text("X = 1\n", encoding="utf-8")
             code = main(["run", "--project", d, "--protect", "lib.py", "--file", "lib.py", "--audit-dir",
-                         str(Path(d) / "audit"), "--task", "make app.py",
+                         str(Path(d) / "audit"), "--task", "make app.py", "--no-contest", "--no-teacher",
                          "--test", f'"{sys.executable}" -c "import app; assert app.Y == 2"'])
             self.assertEqual(code, 0)
             self.assertIn("lib.py", fake.calls[1][1])  # it was shown to the model (read-only)
