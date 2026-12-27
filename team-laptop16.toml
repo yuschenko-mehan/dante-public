@@ -1,0 +1,41 @@
+# Laptop crew (Acer Aspire 7: GTX 1650 4 GB, 16 GB RAM): new free local models via Ollama. Claude, 27.12.2026
+# Бригада ноутбука (GTX 1650 4 ГБ, 16 ГБ пам'яті): нові безкоштовні локальні моделі через Ollama.
+# Use / як: dante --config team-laptop16.toml run ...   Models: python -m dante.model_profiles --profile laptop16
+# Before making this the default: quality bench + Critic (docs/SPEC-2026-12-27-new-roles.md, step 5).
+# Перш ніж робити типовою: набір задач + Критик. qwen2.5-coder:3b ("local") лишається запасом.
+strategy = "fallback"
+max_tokens = 8192
+max_fix_attempts = 3
+solo_attempts = 2
+order = ["q35-4b", "q35-9b", "granite42-3b", "local"]
+
+[providers.q35-4b]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3.5:4b"
+api_key_env = ""
+needs_key = false
+paid = false
+backup = false
+max_tokens = 8192
+
+[providers.q35-9b]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3.5:9b"
+api_key_env = ""
+needs_key = false
+paid = false
+backup = false
+max_tokens = 8192
+
+[providers.granite42-3b]
+base_url = "http://127.0.0.1:11434/v1"
+model = "granite4.2:3b"
+api_key_env = ""
+needs_key = false
+paid = false
+backup = true
+max_tokens = 4096
+
+[providers.local]
+backup = true
+max_tokens = 8192

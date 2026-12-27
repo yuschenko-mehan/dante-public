@@ -1,0 +1,31 @@
+# Work PC crew (GT 1030 2 GB): only the 2B model fits the GPU; 4B runs on the CPU. Claude, 27.12.2026
+# Бригада робочого ПК (GT 1030 2 ГБ): у відеокарту влізе лише 2B; 4B йде на процесорі.
+# Use / як: dante --config team-pc2gb.toml run ...   Models: python -m dante.model_profiles --profile pc2gb
+# dante-coder-7b ("local-7b", old qwen2.5-coder:7b) stays as the reserve. / лишається запасом.
+strategy = "fallback"
+max_tokens = 8192
+max_fix_attempts = 3
+solo_attempts = 2
+order = ["q35-2b", "q35-4b", "local-7b"]
+
+[providers.q35-2b]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3.5:2b"
+api_key_env = ""
+needs_key = false
+paid = false
+backup = false
+max_tokens = 8192
+
+[providers.q35-4b]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen3.5:4b"
+api_key_env = ""
+needs_key = false
+paid = false
+backup = false
+max_tokens = 8192
+
+[providers.local-7b]
+backup = true
+max_tokens = 8192

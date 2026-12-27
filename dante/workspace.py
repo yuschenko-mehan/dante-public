@@ -12,6 +12,16 @@ from pathlib import Path, PurePosixPath
 from dante.edits import FileEdit
 
 
+def _mentor(name: str, *args) -> None:
+    """EN: hand the attempt to the Mentor (off unless enabled; never breaks a run).
+    UA: передати спробу Наставнику (вимкнено, доки не ввімкнути; ніколи не ламає роботу)."""
+    try:
+        from dante import mentor
+        getattr(mentor, name)(*args)
+    except Exception:
+        pass
+
+
 class UnsafePathError(ValueError):
     pass
 
@@ -69,10 +79,12 @@ class Workspace:
             full.parent.mkdir(parents=True, exist_ok=True)
             full.write_text(e.content, encoding="utf-8", newline="\n")
             written.append(e.path)
+        _mentor("note_draft", self, edits)
         return written
 
     def rollback(self) -> None:
         """Restore every file touched since the last commit_point()."""
+        _mentor("flush", self, "rolled_back")
         for full, old in self._backup.items():
             if old is None:
                 full.unlink(missing_ok=True)
@@ -82,6 +94,7 @@ class Workspace:
 
     def commit_point(self) -> None:
         """Accept current state: forget backups."""
+        _mentor("flush", self, "accepted")
         self._backup.clear()
 
     def read_files(self, rels: list[str], max_chars: int = 20000, check: bool = True) -> str:
