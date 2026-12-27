@@ -466,8 +466,9 @@ def publicist_ask(q: str) -> str:
     ev = ""
     try:
         evm = _load_draft("evidence", "evidence")
-        if evm is not None:
-            ev = evm.collect(D, max_chars=60000)
+        if evm is None:  # EN: built-in collector when the Railway draft is absent / UA: вбудований збирач
+            from dante import evidence as evm
+        ev = evm.collect(D, max_chars=60000)
     except Exception:
         ev = ""
     # EN: always include the real reports + an index of readable evidence files (the model asked for invented paths).
