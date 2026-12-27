@@ -5,8 +5,9 @@ models for cause+fix, writes a fix-ticket (NEVER edits live code directly), logs
 Fully defensive: never raises to the caller. / Повністю захищено: не кидає винятків нагору."""
 import csv, json, re, time, urllib.request
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 OUT = D / "outbox"
 FIXES = D / "master" / "fixes"
 SEEN = D / "master" / "seen.json"

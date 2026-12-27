@@ -28,10 +28,11 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
 from dante import railway
 
-RELAY_DIR = Path(r"C:\DANTE") / "relay"
+RELAY_DIR = ROOT / "relay"
 
 
 class QuotaExhausted(Exception):

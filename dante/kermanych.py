@@ -3,7 +3,8 @@ and escalates a crisp question to Claude when still stuck. Fully defensive — n
 Місцевий керманич: відповідає автору; не певен -> вчиться; складно -> передає питання Claude."""
 import json, re, subprocess, sys, time, urllib.request
 from pathlib import Path
-D = Path(r"C:\DANTE")
+from dante.paths import ROOT
+D = ROOT
 OLLAMA = "http://127.0.0.1:11434/api/generate"
 ASK_CLAUDE = D / "controller" / "ask-claude.md"
 FALLBACK_MODEL = "qwen2.5-coder:3b"
@@ -94,7 +95,7 @@ def to_railway(msg) -> str:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return (f"Віддав Залізниці: задача {tid}. Код везуть хмарні ШІ з додатковими потягами, далі тести й критик. "
                 + ("Потяг уже в дорозі — візьме її наступним рейсом (до 30 хв). " if busy else "Потяг рушив зараз. ")
-                + f"Стеж у моніторі «Залізниця»; чернетки — C:\\DANTE\\projects\\{tid}\\.")
+                + f"Стеж у моніторі «Залізниця»; чернетки — {D / 'projects' / tid}.")
     except Exception as e:
         return f"Не вдалося віддати Залізниці: {e}"
 

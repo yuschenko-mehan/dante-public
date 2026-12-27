@@ -25,8 +25,9 @@ import json
 import subprocess
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 PKG = D / "dante"
 OUT = D / "outbox"
 REG = OUT / "procs.json"                 # EN: PID registry / UA: реєстр PID

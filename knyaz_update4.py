@@ -2,7 +2,21 @@
 Оновлення Князя-мурахи з GitHub чистим Python (git і PowerShell на цьому ноуті падають)."""
 import io, os, re, shutil, subprocess, sys, time, urllib.request, zipfile, json
 from pathlib import Path
-BASE = Path(r"C:\DANTE"); PKG = BASE / "dante"; LOG = BASE / "outbox" / "knyaz-upd4-log.txt"
+# EN: Dante root (today C:\DANTE): DANTE_ROOT, or the folder of this script if it sits next to
+#     <root>\dante, or the folder above the repo. UA: корінь Данте: DANTE_ROOT, або тека цього скрипта,
+#     якщо він лежить поруч із <root>\dante, або тека над репозиторієм. Див. dante/paths.py.
+def _dante_root():
+    import os as _o
+    from pathlib import Path as _P
+    v = (_o.environ.get("DANTE_ROOT") or "").strip().strip('"')
+    if v:
+        return _P(v)
+    here = _P(__file__).resolve().parent
+    return here if (here / "dante" / "dante" / "__init__.py").is_file() else here.parent
+
+
+ROOT = _dante_root()
+BASE = ROOT; PKG = BASE / "dante"; LOG = BASE / "outbox" / "knyaz-upd4-log.txt"
 L = []
 def log(m):
     L.append(f"{time.strftime('%H:%M:%S')} {m}"); LOG.write_text("\n".join(L), encoding="utf-8")
@@ -78,9 +92,9 @@ def main():
     if r.returncode != 0:
         log("IMPORT FAILED -> restore backup"); shutil.copytree(bak, PKG, dirs_exist_ok=True); sys.exit(1)
     try:
-        log("refreshed in C:\\DANTE: " + (", ".join(refresh_base_scripts(PKG, BASE)) or "-"))
+        log(f"refreshed in {BASE}: " + (", ".join(refresh_base_scripts(PKG, BASE)) or "-"))
     except OSError as e:
-        log(f"refresh of C:\\DANTE scripts failed: {e!r}")
+        log(f"refresh of {BASE} scripts failed: {e!r}")
     # restart web so it runs the new code (pult keeps running; it loads job code fresh each time)
     out = subprocess.run("netstat -ano -p tcp", shell=True, capture_output=True, text=True).stdout
     pids = {l.split()[-1] for l in out.splitlines() if ":48100 " in l and "LISTENING" in l}

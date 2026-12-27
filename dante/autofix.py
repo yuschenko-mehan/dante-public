@@ -19,8 +19,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 ENGINE = D / "dante"
 PKG = ENGINE / "dante"
 OUT = D / "outbox"
@@ -141,7 +142,7 @@ ROLE_TASKS = {
                    "pick_vision_models(names)->лише ті, що містять 'vl', 'llava', 'gemma3', 'moondream', 'minicpm-v'; "
                    "exam(model, png, ask)->(ok, answer): POST /api/generate з images=[base64], stream=false, перевіряє, що відповідь непорожня "
                    "і згадує 'смуг'/'stripe'/'line'; run()->dict {'model','ok','answer','tried'} — пробує моделі по черзі, перша, що склала, — обрана; "
-                   "пише результат у C:\\\\DANTE\\\\outbox\\\\activity\\\\vision.txt.")},
+                   f"пише результат у {D / 'outbox' / 'activity' / 'vision.txt'}.")},
                          {"id": "tests", "out": "test_vision_check.py", "needs": ["code"], "user": (
                    "Напиши test_vision_check.py без мережі: make_probe_png створює валідний PNG (сигнатура), pick_vision_models фільтрує, "
                    "run пробує наступну модель, коли перша (замокана) провалила іспит. Шлях activity підміни monkeypatch. Імпортуй як `import vision_check`. " + TESTS)}]},

@@ -23,10 +23,11 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from dante.paths import ROOT
 
 HOST = "127.0.0.1"
 PORTS = [48100, 48101, 48102, 48103, 48104, 48105, 48106, 48107, 48108, 48109]  # EN: 47951+48080 held by stuck zombie pythonw; fresh range / UA: 47951 і 48080 тримають залиплі процеси — беремо чистий діапазон
-D = Path(r"C:\DANTE")
+D = ROOT
 INBOX, OUTBOX, FIXES = D / "inbox", D / "outbox", D / "master" / "fixes"
 UPLOAD_DIR = INBOX / "files"
 REPO_URL = "https://github.com/yuschenko-mehan/dante-public"
@@ -133,7 +134,7 @@ DEFAULT_FOR_YOU = (
     "• Коли зручно — перезавантаж ПК: один залиплий старий процес тримає порт 48080 і не вбивається "
     "без прав адміна. Поки що це не заважає — веб працює на чистому порту (див. адресу у вікні).\n"
     "• Флешку з ключами на робочий ПК — для хмарних моделей на ноуті (Князь).\n"
-    "• Запустити C:\\DANTE\\INSTALL-DANTE-SELFHEAL.cmd від адміністратора — закріпити самолікування.\n"
+    f"• Запустити {D / 'INSTALL-DANTE-SELFHEAL.cmd'} від адміністратора — закріпити самолікування.\n"
     "• Відновити повний набір bench\\tasks (зараз міряється лише 1 задача 'add').\n"
     "• Підтвердити, якщо потрібні платні моделі (MiniMax та ін.) — вони вимкнені за замовчуванням."
 )
@@ -473,7 +474,7 @@ def publicist_ask(q: str) -> str:
     # UA: завжди додаємо справжні звіти + перелік файлів-доказів (модель просила вигадані шляхи).
     names = ("self-heal-report.md", "train-report.md", "testers-report.md", "fleet-report.md", "publicist-report.md")
     ev = (ev or "") + "\n\n" + "\n\n".join(f"## outbox/{n}\n" + _read(OUTBOX / n, 5000) for n in names)
-    ev = ("ФАЙЛИ-ДОКАЗИ, які можна просити рядком [READ: шлях] (шляхи відносно C:\\DANTE): "
+    ev = (f"ФАЙЛИ-ДОКАЗИ, які можна просити рядком [READ: шлях] (шляхи відносно {D}): "
           + ", ".join(f"outbox/{n}" for n in names) + ", outbox/train-status.json, outbox/evidence-pack.md, "
           "train/backlog.json, projects/<проєкт>/*.py\n\n" + ev)
     ev = ("ПРАВИЛО АВТОРА: коли питають про просування — щонайменше 20 пропозицій по всьому світу, ОБОВ'ЯЗКОВО безкоштовні для України (без внеску за подачу/публікацію/участь або з офіційним звільненням для українських авторів чи заявників — вказати яке), для кожної: куди саме, ЩО САМЕ подати, "

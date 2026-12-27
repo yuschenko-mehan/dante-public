@@ -15,8 +15,9 @@ import sys
 import re
 import time
 from pathlib import Path
+from dante.paths import ROOT
 
-D = Path(r"C:\DANTE")
+D = ROOT
 OUT = D / "outbox"
 
 
