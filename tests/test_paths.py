@@ -26,7 +26,11 @@ def load_script(name):
 class FindRoot(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.d = Path(self.tmp.name)
+        # EN: resolve() turns a Windows short name (C:\Users\RUNNER~1, KAB212~1) into the long one, as
+        #     root_for_script does, so both sides of a comparison name the folder the same way.
+        # UA: resolve() перетворює коротке ім'я Windows (RUNNER~1, KAB212~1) на довге, як root_for_script,
+        #     тож обидві сторони порівняння називають теку однаково.
+        self.d = Path(self.tmp.name).resolve()
 
     def tearDown(self):
         self.tmp.cleanup()
