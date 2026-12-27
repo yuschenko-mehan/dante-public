@@ -34,7 +34,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from dante.paths import REPO, find_root
+try:
+    from dante.paths import REPO, find_root
+except ImportError:  # EN: older branches without paths.py / UA: старіші гілки без paths.py
+    REPO = Path(__file__).resolve().parents[1]
+
+    def find_root(repo: Path | None = None, env: dict | None = None) -> Path:
+        env = os.environ if env is None else env
+        value = (env.get("DANTE_ROOT") or "").strip().strip('"')
+        return Path(value) if value else Path(repo or REPO).parent
 
 DEFAULT_EMBED_MODEL = os.environ.get("DANTE_EMBED_MODEL", "embeddinggemma")
 OLLAMA_URL = os.environ.get("DANTE_OLLAMA_URL", "http://127.0.0.1:11434")

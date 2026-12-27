@@ -27,7 +27,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from dante.paths import REPO, find_root
+from dante.library import REPO, find_root
 
 
 @dataclass(frozen=True)

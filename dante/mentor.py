@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from dante.library import redact
-from dante.paths import find_root
+from dante.library import find_root
 
 MAX_FILE_CHARS = 20_000
 MIN_PAIRS_FOR_TRAINING = 300      # below this a LoRA mostly memorises / менше — LoRA переважно завчає

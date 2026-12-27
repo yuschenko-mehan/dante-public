@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-from dante.paths import find_root
+from dante.library import find_root
 
 CYR = "а-щьюяґєіїА-ЩЬЮЯҐЄІЇ'’ʼ"
 RUSSIAN_LETTERS = re.compile(r"[ыэъёЫЭЪЁ]")

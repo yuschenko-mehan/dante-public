@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dante.paths import REPO, find_root
+from dante.library import REPO, find_root
 
 FILE_RE = re.compile(r"(?<![\w/\\.-])((?:[\w.-]+[/\\])*[\w.-]+\.(?:py|bat|cmd|ps1|toml|json))(?![\w])")
 CMD_RE = re.compile(r"(?:python\s+-m\s+dante|(?<![\w./\\-])dante(?:\.bat)?)\s+([a-z][a-z-]{1,20})\b")
