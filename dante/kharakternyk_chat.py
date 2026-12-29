@@ -13,6 +13,7 @@ UA: Рушій — dante.role_chat (спільний із Чумаком); ту�
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
 from dante import role_chat
@@ -65,9 +66,56 @@ def evidence(root) -> str:
         parts.append("## НАЙБЛИЖЧІ СТРОКИ (пораховано кодом, звірити)\n" + F.calendar_text(group=group, days=60))
     except Exception as e:
         parts.append(f"## НАЙБЛИЖЧІ СТРОКИ\nне вдалося порахувати: {type(e).__name__}")
-    if len(parts) == 2:
+    parts.append(money_now(root))
+    apps = apps_now(root)
+    if apps:
+        parts.append(apps)
+    if not any(p.startswith("## outbox/") for p in parts):
         parts.insert(1, "Звітів Характерника ще немає: їх збирає кнопка «Зібрати звіт» або kharakternyk.bat.")
     return "\n\n".join(parts)
+
+
+def _no_network(url):
+    raise OSError("у розмові курс береться лише з кешу")
+
+
+def money_now(root, today: date | None = None) -> str:
+    """EN: FRESH money facts from the ledger, computed by code before every question (2026-12-29). The report on disk
+           may be days old; this is not. No network: exchange rates only from the cache (money\\rates.json).
+       UA: СВІЖІ факти про гроші з обліку, пораховані кодом перед кожним питанням (29.12.2026). Звіт на диску може
+           бути давній, це — ні. Без мережі: курс лише з кешу."""
+    from dante import kharakternyk_money as M
+    today = today or date.today()
+    y, q = today.year, (today.month - 1) // 3 + 1
+    try:
+        rows = M.entries(root)
+        rate = lambda c, d: M.nbu_rate(c, d, fetch=_no_network, root=Path(root))
+        s = M.quarter_summary(rows, y, q, rate)
+        cum = M.quarter_summary(rows, y, q, rate, upto=True)
+    except Exception as e:
+        return f"## ГРОШІ ЗАРАЗ\nне вдалося порахувати: {type(e).__name__}"
+    lines = [f"## ГРОШІ ЗАРАЗ (пораховано кодом з обліку на {today.isoformat()}; курс лише з кешу НБУ)",
+             f"- записів в обліку всього: {len(rows)}",
+             f"- {q} квартал {y}: дохід {M._fmt(s['income_uah'])} грн, витрати {M._fmt(s['expense_uah'])} грн",
+             f"- з початку {y}: дохід {M._fmt(cum['income_uah'])} грн, витрати {M._fmt(cum['expense_uah'])} грн"]
+    if s["missing_rate"] or cum["missing_rate"]:
+        n = len({r.get('id', id(r)) for r in s["missing_rate"] + cum["missing_rate"]})
+        lines.append(f"- без курсу в кеші, не пораховано: {n} (повний підрахунок з курсом НБУ: kharakternyk.bat гроші)")
+    lines.append("- податки за цей квартал рахує команда kharakternyk.bat гроші (двічі, з позначкою «оцінка»); сам не "
+                 "рахуй")
+    return "\n".join(lines)
+
+
+def apps_now(root) -> str:
+    """EN: the apps under maintenance, read without creating anything. / UA: застосунки на супроводі, лише читання."""
+    import json
+    try:
+        rows = json.loads((Path(root) / "apps" / "apps.json").read_text(encoding="utf-8"))
+    except Exception:
+        return ""
+    names = [f"{r.get('name')} ({r.get('package') or 'пакет не вказано'}, версія {r.get('version') or '?'}, "
+             f"оновлено {r.get('last_update') or '?'})" for r in rows if isinstance(r, dict) and r.get("name")]
+    return ("## ЗАСТОСУНКИ НА СУПРОВОДІ (apps/apps.json)\n" + "\n".join(f"- {n}" for n in names)) if names else ""
 
 
 def ask(q: str, complete, root, hist_path, evidence_text: str = "") -> str:

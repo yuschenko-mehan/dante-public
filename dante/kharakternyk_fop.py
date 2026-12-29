@@ -264,8 +264,16 @@ def watch_sources(root: Path = D, fetch_text=_fetch_text, today: date | None = N
         except Exception:
             failed.append(url)
             continue
+        # EN: a law page normally carries "Редакція від dd.mm.yyyy". If the date was there last time and is gone now
+        #     (a robot check or a half-loaded page), that is not a change of the law: count it as "did not open".
+        # UA: сторінка закону зазвичай має «Редакція від». Якщо минулого разу дата була, а тепер немає (перевірка на
+        #     робота чи недовантажена сторінка), це не зміна закону, а «не відкрилось».
+        old = prints.get(url, "")
+        if old.startswith("edition:") and not fp.startswith("edition:"):
+            failed.append(url)
+            continue
         checked.append(url)
-        if url in prints and prints[url] != fp:
+        if old and old != fp:
             changed.append(url)
         prints[url] = fp
     state["prints"] = prints
@@ -276,8 +284,8 @@ def watch_sources(root: Path = D, fetch_text=_fetch_text, today: date | None = N
     p.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
     if changed:
         names = ", ".join(n for u, n in SOURCES if u in changed)
-        summary = (f"Змінилось офіційне джерело: {names}, тож звір ставки й строки і онови money\\tax-rates.json; до того "
-                   "я не рахую податки.")
+        summary = (f"Змінилось офіційне джерело: {names}, тож звір ставки й строки; коли звіриш, підтверди їх командою "
+                   f"kharakternyk.bat ставки {today.year} (або онови money\\tax-rates.json). До того я не рахую податки.")
     elif failed and not checked:
         summary = "Офіційні джерела не відкрились — перевірю наступного разу."
     else:
