@@ -35,6 +35,7 @@ RUNTIME_DIRS = {"outbox", "inbox", "train", "master", "evidence", "daily", "proj
                 "_archive", "_wt"}
 # EN: roles worth a line in the docs: module -> names a doc may use. UA: ролі, які варто описати.
 ROLE_NAMES = {
+    "illustrator": ("illustrator", "ілюстратор"),
     "critic": ("critic", "критик"), "master": ("master", "майстер"), "testers": ("testers", "тестувальник"),
     "railway": ("railway", "залізниц"), "planner": ("planner", "architect", "архітектор", "планувальник"),
     "kermanych": ("kermanych", "керманич"), "commandant": ("commandant", "комендант"),
@@ -122,6 +123,8 @@ def check(repo: Path | None = None, docs: list[Path] | None = None, root: Path |
     commands = set(SUBPARSER_RE.findall(cli.read_text(encoding="utf-8", errors="replace"))) if cli.is_file() else set()
     code = _code_text(repo)
     modules = {p.stem for p in (repo / "dante").glob("*.py") if p.stem != "__init__"}
+    # EN: packages too (dante/illustrator/) / UA: і пакети (dante/illustrator/)
+    modules |= {p.parent.name for p in (repo / "dante").glob("*/__init__.py")}
     all_docs_text = ""
     seen = set()
     for d in docs:
