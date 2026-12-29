@@ -73,13 +73,55 @@ def _is_test_path(rel: Path) -> bool:
 
 
 def redact(text: str) -> str:
-    """EN: hide every value of a secret-looking environment variable and every key-like string.
-       UA: приховати значення змінних середовища, схожих на секрети, і все, що схоже на ключ."""
+    """EN: hide every value of a secret-looking environment variable, every key-like string, and card data (see
+           mask_cards). UA: приховати значення змінних середовища, схожих на секрети, усе, що схоже на ключ, і дані
+           карток (див. mask_cards)."""
     t = str(text or "")
     for k, v in os.environ.items():
         if _ENV_SECRET.search(k) and v and len(v) >= 8 and v in t:
             t = t.replace(v, "***")
-    return SECRET_RE.sub("***", t)
+    return mask_cards(SECRET_RE.sub("***", t))
+
+
+# ---------------------------------------------------------------- cards / картки
+# EN: Mykola, 2026-12-29: high control over Kharakternyk, "because it is money and he will see my cards". A full card
+#     number, CVV/CVC, PIN or a bank account number never reaches the ledger, journals, receipts or reports: a card
+#     number (13-19 digits passing the Luhn check, spaces or dashes allowed) keeps only its last 4 digits, an IBAN
+#     keeps the country and the last 4, CVV/PIN values become ***. Over-masking is the safe side.
+# UA: Микола 29.12.2026: контроль високий, «бо то кошти, і він бачитиме мої карти». Повний номер картки, CVV/CVC, PIN
+#     чи номер рахунку ніколи не потрапляють в облік, журнали, квитанції чи звіти: номер картки (13-19 цифр із
+#     перевіркою Луна, можна з пробілами чи дефісами) лишає 4 останні цифри, IBAN — країну і 4 останні, CVV/PIN — ***.
+_PAN_RE = re.compile(r"(?<![\d.,])\d(?:[ -]?\d){12,18}(?![\d.,]?\d)")
+_IBAN_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2})\d{2}(?:[ ]?[A-Z0-9]){11,30}(?![A-Za-z0-9])")
+_CVV_RE = re.compile(r"(?i)(?<![A-Za-zА-Яа-яІіЇїЄє])(cvv2?|cvc2?|cvn|cid|pin|пін|пін-код|код безпеки)"
+                     r"(\s*(?:-?код)?\s*[:=]?\s*)\d{3,6}(?!\d)")
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        d = int(ch)
+        if i % 2:
+            d = d * 2 - 9 if d > 4 else d * 2
+        total += d
+    return total % 10 == 0
+
+
+def mask_cards(text: str) -> str:
+    """EN: card number -> "**** 1234", IBAN -> "UA** … 1234", CVV/PIN value -> "***".
+       UA: номер картки -> «**** 1234», IBAN -> «UA** … 1234», значення CVV/PIN -> «***»."""
+    t = str(text or "")
+
+    def pan(m):
+        d = re.sub(r"\D", "", m.group(0))
+        return f"**** {d[-4:]}" if 13 <= len(d) <= 19 and _luhn(d) else m.group(0)
+
+    def iban(m):
+        raw = re.sub(r"\s", "", m.group(0))
+        return f"{m.group(1)}** **** {raw[-4:]}" if any(c.isdigit() for c in raw[4:]) else m.group(0)
+    t = _CVV_RE.sub(lambda m: m.group(1) + m.group(2) + "***", t)
+    t = _IBAN_RE.sub(iban, t)
+    return _PAN_RE.sub(pan, t)
 
 
 # ---------------------------------------------------------------- platforms / платформи
@@ -794,7 +836,8 @@ def _opt(argv: list, flag: str, default: str = "") -> str:
 
 def main(argv=None, root: Path = D) -> int:
     """EN: python -m dante.kharakternyk [project] | publish | watch | дохід | витрата | гроші | ціна | fop | календар |
-           декларація | ставки [рік] | податки-стеження | застосунки | застосунок-додати. UA: команди Характерника."""
+           декларація | ставки [рік] | податки-стеження | симулятор [подати [рік] [квартал] [--нова] | журнал] |
+           застосунки | застосунок-додати. UA: команди Характерника."""
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv[0].casefold() if argv else ""
     try:
@@ -841,6 +884,18 @@ def main(argv=None, root: Path = D) -> int:
             r = M.confirm_rates(root, int(argv[1]) if len(argv) > 1 else date.today().year, confirm=_console_confirm)
             print(r["text"])
             return 0 if r["written"] else 1
+        if cmd == "симулятор":
+            from dante import kharakternyk_cabinet as CAB
+            new = "--нова" in argv
+            argv = [a for a in argv if a != "--нова"]
+            sub = argv[1].casefold() if len(argv) > 1 else "журнал"
+            if sub == "подати":
+                r = CAB.file(root, int(argv[2]) if len(argv) > 2 else None, int(argv[3]) if len(argv) > 3 else None,
+                             confirm=_console_confirm, kind="звітна нова" if new else "звітна")
+                print(r["text"])
+                return 0 if r["status"] == "filed" else 1
+            print(CAB.simulator(root).journal_text())
+            return 0
         if cmd == "податки-стеження":
             print(F.watch_sources(root)["summary"])
             return 0

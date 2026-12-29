@@ -14,6 +14,8 @@ rem         kharakternyk.bat гроші [рік] [квартал]        обл�
 rem         kharakternyk.bat ціна 10 gumroad --costs 50 --tax 6
 rem         kharakternyk.bat fop | календар | декларація [рік] [квартал] | податки-стеження
 rem         kharakternyk.bat ставки 2027                   переглянути й підтвердити ставки ФОП на рік
+rem         kharakternyk.bat симулятор подати [рік] [квартал] [--нова]   навчальне подання в СИМУЛЯТОР кабінету
+rem         kharakternyk.bat симулятор                     журнал симулятора (до податкової нічого не йде)
 python -m dante.kharakternyk %*
 rem EN/UA: the report lies in the DANTE root (DANTE_ROOT or the folder above this repository), not always C:\DANTE
 set "KH_ROOT=%DANTE_ROOT%"
