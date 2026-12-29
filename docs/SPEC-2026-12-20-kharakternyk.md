@@ -213,3 +213,35 @@ Mykola on 2026-12-20: "maintenance of these three and of all next apps" (Poruch,
   `kharakternyk.bat податки-стеження`.
 - Window `/role/kharakternyk` (spec §12); `dante/kharakternyk_apps.py` (spec §14).
 - `voice.ROLES["kharakternyk"]`; `dante/kermanych_knowledge.md` mentions Kharakternyk (still within 3000 characters).
+
+## 15. Brought to working order, 2026-12-29 / Доведено до робочого стану, 29.12.2026
+
+Mykola: "bring the Kharakternyk to the ideal". What did not work and is fixed (tests: `tests/test_kharakternyk_ideal.py`):
+Микола: «характерника до ідеала». Що не працювало і виправлено:
+
+1. **False "secrets" in real code.** The scan matched code like `token = os.environ.get(...)`, so the readiness check
+   of DANTE itself always had 10 blockers and publishing DANTE always stopped. `SCAN_RE` counts a name=value pair only
+   when the value looks like a key (12+ chars, a digit and a letter, one line); key-like strings in test files are a
+   warning to check, not a blocker; tool caches (`.pytest_cache` and the like) are skipped. `redact()` stays broad.
+   **Хибні «секрети»:** власний код Данте більше не блокує публікацію; ключі в тестах — «перевірити», не блокер.
+2. **Tiny paid spends were hidden.** Each wallet call (fractions of a cent) was rounded to 0.00 and dropped; now they
+   are summed exactly per day and provider and rounded UP to a cent, with the exact sum in the note.
+   **Дрібні платні витрати** тепер підсумовуються за день і не зникають.
+3. **2027 rates.** From 2027-01-01 every tax estimate would stop. The 2027 table (minimum wage 9546, subsistence 3691,
+   ESV 2100.12, limits 1 594 182 / 7 961 364 / 11 140 182) is checked by Claude on 2026-12-29 in two sources and by
+   the table's own formulas, but it is a PROPOSAL: it is used only after Mykola confirms it in the console with
+   `kharakternyk.bat ставки 2027`, which writes `money\tax-rates-2027.json` with the date of his check. Tables are
+   per year now, so the 2026 declaration (due February 2027) keeps the 2026 rates. The same command clears a stop
+   caused by a changed official source once Mykola has checked the rates.
+   **Ставки 2027** підготовлено; діють лише після підтвердження Миколи командою `ставки 2027`.
+4. **Robot pages are not law changes.** If a law page had "Редакція від …" and now does not (a robot check, half a page),
+   it counts as "did not open", not as a change that stops the estimates.
+5. **Fresh money in the chat.** Before every question the window gets the ledger totals computed by code right now
+   (quarter and year, no network: exchange rates only from the cache) and the apps list, not only an old report.
+6. **Clear publishing result:** HTTP 401/403/404/422 from GitHub are explained (422: the tag exists, raise VERSION);
+   the result says how many build files were uploaded and which failed, or that there was no build.
+7. `kharakternyk.bat` opens the report in the real DANTE root (`DANTE_ROOT` or the folder above the repository), not
+   always `C:\DANTE`.
+
+Not changed here (shared with Chumak): `webform.py`, `daily_agents.py`, `voice.py`, `role_chat.py`.
+Тут не змінено спільних із Чумаком файлів.

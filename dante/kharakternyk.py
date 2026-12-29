@@ -49,6 +49,27 @@ SECRET_RE = re.compile(
     r"|github_pat_[A-Za-z0-9_]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})"
     r"|(?i:(?:api[_-]?key|token|secret|password|пароль)\s*[=:]\s*)[^\s\"']{8,}")
 _ENV_SECRET = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|PASSWD|_PAT\b|CREDENTIAL", re.I)
+# EN: stricter pattern for the readiness scan of files (2026-12-29). SECRET_RE above stays broad for redact(), but in
+#     source code it matched lines like `token = os.environ.get(...)` or `SECRET = re.compile(...)`, so DANTE's own
+#     code always had "secrets" and could never be published. Here a name=value pair counts only when the value looks
+#     like a key: 12+ characters of letters, digits and -_+/.= with at least one digit and one letter, on one line.
+# UA: суворіший зразок для перевірки файлів (29.12.2026). SECRET_RE лишається широким для redact(), але в коді він
+#     ловив рядки на кшталт `token = os.environ.get(...)`, тож власний код Данте завжди мав «секрети» й ніколи не міг
+#     бути опублікований. Тут пара назва=значення рахується, лише коли значення схоже на ключ.
+SCAN_RE = re.compile(
+    r"(?<![\w-])(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,})"
+    r"|(?i:(?<![A-Za-z0-9])(?:api[_-]?key|access[_-]?key|auth[_-]?token|token|secret|password|passwd|пароль)"
+    r"(?![A-Za-z0-9]))[ \t]*[=:][ \t]*[\"']?(?=[A-Za-z0-9_\-+/.=]*\d)(?=[A-Za-z0-9_\-+/.=]*[A-Za-z])"
+    r"[A-Za-z0-9_\-+/.=]{12,}")
+
+
+def _is_test_path(rel: Path) -> bool:
+    """EN: a file of the project's tests (fake keys there are examples, not leaks). / UA: файл тестів проєкту."""
+    parts = [x.casefold() for x in rel.parts]
+    name = parts[-1] if parts else ""
+    return any(x in ("tests", "test", "testdata", "fixtures") for x in parts[:-1]) or name.startswith("test_") \
+        or name.endswith(("_test.py", ".test.js", ".test.ts"))
 
 
 def redact(text: str) -> str:
@@ -155,7 +176,8 @@ def _journal(root: Path, event: dict) -> None:
 
 TEXT_EXT = {".txt", ".md", ".py", ".json", ".toml", ".ini", ".cfg", ".env", ".yml", ".yaml", ".bat", ".ps1", ".js",
             ".ts", ".html", ".cmd", ".xml", ".csv", ""}
-SKIP_DIRS = {".git", "dist", "node_modules", "__pycache__", ".venv", "venv", "build"}
+SKIP_DIRS = {".git", "dist", "node_modules", "__pycache__", ".venv", "venv", "build", ".pytest_cache", ".mypy_cache",
+             ".ruff_cache", ".tox", ".idea", ".vscode"}
 
 
 def _files(folder: Path, limit: int = 4000):
@@ -198,13 +220,14 @@ def analyze(root: Path, name: str = "") -> dict | None:
     prose = re.sub(r"\s+", " ", prose).strip()
     imgs = [p for p in _glob(folder, "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "screenshots/*", "docs/*.png",
                              "docs/*.jpg") if not p.name.casefold().startswith(("icon", "logo"))]
-    secrets = []
+    secrets, test_hits = [], []
     for p in _files(folder):
         if p.suffix.casefold() not in TEXT_EXT or p.stat().st_size > 1_000_000:
             continue
         try:
-            if SECRET_RE.search(p.read_text(encoding="utf-8", errors="replace")):
-                secrets.append(str(p.relative_to(folder)))
+            if SCAN_RE.search(p.read_text(encoding="utf-8", errors="replace")):
+                rel = p.relative_to(folder)
+                (test_hits if _is_test_path(rel) else secrets).append(str(rel))
         except Exception:
             continue
     version = bool(_glob(folder, "VERSION*", "version*")) or bool(re.search(r"\bv?\d+\.\d+(\.\d+)?\b", text)) or \
@@ -235,6 +258,10 @@ def analyze(root: Path, name: str = "") -> dict | None:
     res["passed"] = sum(1 for c in res["checks"] if c["ok"])
     res["total"] = len(res["checks"])
     res["blockers"] = [f"{s}: схоже на ключ або токен — прибери перед публікацією" for s in secrets[:10]]
+    # EN: in tests a key-like string is usually a made-up example: not a blocker, but listed to check.
+    # UA: у тестах схоже на ключ — зазвичай вигаданий приклад: не блокер, але в списку «перевірити».
+    res["warnings"] = [f"{s}: у тестах є рядок, схожий на ключ — переконайся, що це вигаданий приклад"
+                       for s in test_hits[:10]]
     return res
 
 
@@ -492,7 +519,13 @@ def publish_github(repo: str, tag: str, title: str, body: str, files: list[Path]
     st, js = http("POST", f"https://api.github.com/repos/{repo}/releases", dict(h, **{"Content-Type": "application/json"}),
                   {"tag_name": tag, "name": title, "body": body, "draft": False})
     if st not in (200, 201) or not isinstance(js, dict) or not js.get("html_url"):
-        return {"ok": False, "error": f"GitHub відповів {st}"}
+        msg = redact(str((js or {}).get("message", "")) if isinstance(js, dict) else "")[:200]
+        hint = {401: "токен не підходить або протермінований — створи новий і поклади в DANTE_GITHUB_TOKEN",
+                403: "токену бракує права contents: write для цього репозиторію",
+                404: "репозиторій не знайдено або токен його не бачить — перевір kharakternyk.json",
+                422: f"реліз або тег {tag} уже є — підніми версію у файлі VERSION"}.get(st, "")
+        return {"ok": False, "error": f"GitHub відповів {st}" + (f": {hint}" if hint else "") +
+                (f" ({msg})" if msg else "")}
     up = str(js.get("upload_url", "")).split("{", 1)[0]
     assets = []
     for f in files:
@@ -550,7 +583,15 @@ def publish(root: Path, name: str, key: str, confirm=None, http=None, say=None) 
         rec = _published(root, name)
         rec.append({"platform": "github", "url": r["url"], "repo": repo, "tag": tag, "day": date.today().isoformat()})
         (_out(root, name) / "published.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
-        return {"status": "published", "url": r["url"], "assets": r["assets"]}
+        bad = [x["file"] for x in r["assets"] if not x["ok"]]
+        text = f"Опубліковано реліз {tag}: {r['url']}."
+        if not r["assets"]:
+            text += " Файлів збірки в dist не знайшов, тож у релізі лише код; збери dist і випусти наступну версію."
+        else:
+            text += f" Файлів завантажено {len(r['assets']) - len(bad)} з {len(r['assets'])}."
+            if bad:
+                text += " Не завантажились: " + ", ".join(bad) + " — додай їх на сторінці релізу вручну."
+        return {"status": "published", "url": r["url"], "assets": r["assets"], "text": text}
     decisions = [gate(x, confirm=confirm, root=root) for x in acts if x.kind not in MYKOLA_ONLY]
     mine = [gate(x, root=root) for x in acts if x.kind in MYKOLA_ONLY]
     stopped = [d for d in decisions if d.status == "stopped"]
@@ -694,6 +735,11 @@ def report(root: Path = D, name: str = "", say=None, fetch=P.check_url, rate=Non
              "; ".join(f"{p['name']} ({'суму звірити' if p['start_fee'] is None else p['commission'] or p['start_fee']})"
                        for p in paid) + "."]
     body += ["", "## Твої кроки"] + [f"- {s}" for s in dict.fromkeys(mine)]
+    for y in (today.year, today.year + 1):
+        if y in M.PROPOSED and y != M.TAX_2026["year"] and (y == today.year or today.month == 12) and \
+                not (Path(root) / "money" / f"tax-rates-{y}.json").exists():
+            body.append(f"- Ставки ФОП на {y} я підготував і звірив за двома джерелами; без твого підтвердження податки "
+                        f"на {y} не рахую. Переглянь і підтверди: kharakternyk.bat ставки {y}.")
     if not st.get("fop_group"):
         body.append("- ФОП: групу не вказано. Якщо ФОП ще немає — план відкриття: kharakternyk.bat fop "
                     "(підписуєш у Дії сам).")
@@ -704,6 +750,7 @@ def report(root: Path = D, name: str = "", say=None, fetch=P.check_url, rate=Non
     body += ["", "## Гроші", money.split("\n\n")[1].strip() if "\n\n" in money else money.strip(),
              "Повний звіт: outbox\\kharakternyk-money.md."]
     body += ["", "## Податкові строки (30 днів)", F.calendar_text(today, group, 30)]
+    checks += a.get("warnings", [])
     if unmatched:
         checks.append("Чумак радить ще: " + ", ".join(unmatched) + " — картки немає, розмісти вручну.")
     checks.append("Ставки, комісії й умови платформ звірені на дату в таблиці; перед кроком звір на сайті.")
@@ -747,7 +794,7 @@ def _opt(argv: list, flag: str, default: str = "") -> str:
 
 def main(argv=None, root: Path = D) -> int:
     """EN: python -m dante.kharakternyk [project] | publish | watch | дохід | витрата | гроші | ціна | fop | календар |
-           декларація | податки-стеження. UA: команди Характерника."""
+           декларація | ставки [рік] | податки-стеження | застосунки | застосунок-додати. UA: команди Характерника."""
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv[0].casefold() if argv else ""
     try:
@@ -790,6 +837,10 @@ def main(argv=None, root: Path = D) -> int:
             print(F.declaration_draft(root, int(argv[1]) if len(argv) > 1 else None,
                                       int(argv[2]) if len(argv) > 2 else None))
             return 0
+        if cmd == "ставки":
+            r = M.confirm_rates(root, int(argv[1]) if len(argv) > 1 else date.today().year, confirm=_console_confirm)
+            print(r["text"])
+            return 0 if r["written"] else 1
         if cmd == "податки-стеження":
             print(F.watch_sources(root)["summary"])
             return 0

@@ -23,7 +23,7 @@ import json
 import re
 import uuid
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, ROUND_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from dante.paths import ROOT  # EN: portable root (C:\\DANTE by default) / UA: корінь не прив'язаний до диска C
@@ -60,6 +60,36 @@ TAX_2026 = {
             "cv.tax.gov.ua (брошура ДПС для 1-2 груп, пп. 295.1, 295.2 ПКУ)",
     },
 }
+# EN: rates for 2027, checked by Claude on 2026-12-29 in two independent sources (and by the formulas below). They are a
+#     PROPOSAL: estimates for 2027 use them only after Mykola looks at them and confirms with `kharakternyk.bat ставки
+#     2027`, which writes money\tax-rates-2027.json with the date of his check. Without it 2027 still stops.
+# UA: ставки на 2027, звірені Claude 29.12.2026 у двох незалежних джерелах (і за формулами нижче). Це ПРОПОЗИЦІЯ: оцінки
+#     на 2027 беруть їх лише після того, як Микола перегляне й підтвердить командою `kharakternyk.bat ставки 2027`
+#     (вона пише money\tax-rates-2027.json із датою його звірки). Без цього 2027 і далі зупиняється.
+TAX_2027_PROPOSED = {
+    "year": 2027,
+    "checked": "2026-12-29",
+    "min_wage": 9546,
+    "subsistence": 3691,
+    "esv_rate": Decimal("0.22"),
+    "esv_min_month": Decimal("2100.12"),
+    "group1": {"single_tax_max_month": Decimal("369.10"), "military_month": Decimal("954.60"), "limit": 1594182},
+    "group2": {"single_tax_max_month": Decimal("1909.20"), "military_month": Decimal("954.60"), "limit": 7961364},
+    "group3": {"single_tax": Decimal("0.05"), "single_tax_vat": Decimal("0.03"), "military": Decimal("0.01"),
+               "limit": 11140182},
+    "sources": {
+        "min_wage, subsistence, esv, limits, groups 1-3, military":
+            "7eminar.ua/news/27715 (29.12.2026, за Законом про Держбюджет-2027 від 10.12.2026 № 5119-IX)",
+        "the same figures, budget signed 23.12.2026, published 24.12.2026":
+            "news.dtkt.ua/simple/individual-single-tax/112049 (11.12.2026, з приміткою про підпис)",
+        "deadlines group 3: declaration 40 days, payment 10 days after":
+            TAX_2026["sources"]["deadlines group 3: declaration 40 days, payment 10 days after"],
+        "deadlines groups 1, 2: single tax and military by the 20th of the current month":
+            TAX_2026["sources"]["deadlines groups 1, 2: single tax and military by the 20th of the current month"],
+    },
+}
+PROPOSED = {2026: TAX_2026, 2027: TAX_2027_PROPOSED}
+
 # EN/UA: formulas the table must satisfy (cross-check of the table itself) / формули, яким має відповідати таблиця
 LIMIT_WAGES = {"group1": 167, "group2": 834, "group3": 1167}
 
@@ -141,20 +171,30 @@ def entries(root: Path) -> list[dict]:
                     continue
         except Exception:
             pass
+    # EN: paid model calls cost fractions of a cent each (wallet keeps 6 decimals). Rounding every call to cents hid
+    #     them all (0.000123 -> 0.00), so they are summed exactly per day and provider first, then rounded UP to a cent:
+    #     nothing paid disappears. UA: платні виклики коштують частки цента; округлення кожного до центів ховало їх
+    #     усі, тож спершу точна сума за день і постачальника, потім округлення ВГОРУ до цента: нічого не зникає.
+    spent: dict = {}
     for p in (Path(root) / "wallet.jsonl", Path(root) / "master" / "wallet.jsonl"):
         try:
             for line in p.read_text(encoding="utf-8").splitlines():
                 try:
                     r = json.loads(line)
-                    usd = _q(Decimal(str(r["usd"])))
-                    if usd > 0:
-                        out.append({"id": "wallet", "kind": "expense", "amount": str(usd), "currency": "USD",
-                                    "day": str(r["ts"])[:10], "source": f"платні моделі ({r.get('provider', '?')})",
-                                    "project": "", "note": "", "doc": str(p.name)})
+                    usd = Decimal(str(r["usd"]))
+                    day = date.fromisoformat(str(r["ts"])[:10]).isoformat()
+                    if usd.is_finite() and usd > 0:
+                        k = (day, str(r.get("provider", "?")), p.name)
+                        spent[k] = spent.get(k, Decimal("0")) + usd
                 except Exception:
                     continue
         except Exception:
             pass
+    for (day, provider, fname), usd in sorted(spent.items()):
+        amount = usd.quantize(CENT, rounding=ROUND_UP)
+        note = "" if amount == usd else f"точно {usd.normalize()} USD, округлено вгору до цента"
+        out.append({"id": "wallet", "kind": "expense", "amount": str(amount), "currency": "USD", "day": day,
+                    "source": f"платні моделі ({provider})", "project": "", "note": note, "doc": fname})
     return out
 
 
@@ -245,15 +285,40 @@ def _to_dec(v):
     return v
 
 
-def load_tax(root: Path | None = None) -> dict:
-    """EN: TAX_2026, with money\\tax-rates.json on top (same keys) when it exists.
-       UA: TAX_2026, поверх якого money\\tax-rates.json (ті самі ключі), якщо він є."""
+def load_tax(root: Path | None = None, year: int | None = None) -> dict:
+    """EN: TAX_2026, or for `year` the table Mykola confirmed (money\\tax-rates-<year>.json, written by
+           `kharakternyk.bat ставки <рік>`), with money\\tax-rates.json on top (same keys) when it exists. That old
+           file is applied to the table of its own "year" (no "year" = the built-in 2026), so a 2027 table does not
+           break the 2026 declaration and the other way round.
+       UA: TAX_2026, або для `year` таблиця, яку підтвердив Микола (money\\tax-rates-<рік>.json), а поверх —
+           money\\tax-rates.json (ті самі ключі), якщо він є; той файл діє на таблицю свого «year» (без «year» —
+           на вбудовану 2026), тож таблиця 2027 не ламає декларацію за 2026 і навпаки."""
     tax = copy.deepcopy(TAX_2026)
     if root is None:
         return tax
+    if year is not None:
+        try:
+            yf = json.loads((_money_dir(root) / f"tax-rates-{int(year)}.json").read_text(encoding="utf-8"))
+            if isinstance(yf, dict) and int(yf.get("year", 0)) == int(year):
+                tax = _to_dec(yf)
+        except Exception:
+            pass
     try:
         over = json.loads((_money_dir(root) / "tax-rates.json").read_text(encoding="utf-8"))
     except Exception:
+        return tax
+    if not isinstance(over, dict):
+        return tax
+    oy = over.get("year")
+    try:
+        oy = int(oy) if oy is not None else None
+    except (TypeError, ValueError):
+        return tax
+    if oy is not None and oy != int(tax["year"]):
+        if year is not None and int(year) != oy:
+            return tax
+        tax = copy.deepcopy(TAX_2026)        # EN/UA: as before: the file for its year on top of the defaults
+    elif oy is None and int(tax["year"]) != int(TAX_2026["year"]):
         return tax
     for k, v in (over or {}).items():
         if isinstance(v, dict) and isinstance(tax.get(k), dict):
@@ -293,6 +358,10 @@ def tax_stop(tax: dict, year: int, root: Path | None = None, today: date | None 
            після звірки. Попередження: звірка давніша за STALE_DAYS."""
     warn = []
     if int(tax.get("year", 0)) != int(year):
+        if int(year) in PROPOSED:
+            return (f"ставок на {year} рік ти ще не підтвердив (таблиця на {tax.get('year')}). Я підготував їх і звірив "
+                    f"за двома джерелами: переглянь і підтверди командою kharakternyk.bat ставки {year} — до того не "
+                    "рахую."), warn
         return (f"ставок на {year} рік не внесено (таблиця на {tax.get('year')}). Звір чинні ставки й поклади їх у "
                 f"money\\tax-rates.json — до того не рахую."), warn
     probs = table_problems(tax)
@@ -316,6 +385,62 @@ def tax_stop(tax: dict, year: int, root: Path | None = None, today: date | None 
         except Exception:
             pass
     return "", warn
+
+
+# ---------------------------------------------------------------- confirming a year's rates / підтвердження ставок
+
+def rates_text(tax: dict) -> str:
+    """EN: the table in plain words, with sources, for Mykola to check. / UA: таблиця простими словами з джерелами."""
+    g1, g2, g3 = tax["group1"], tax["group2"], tax["group3"]
+    pct = lambda d: f"{(Decimal(d) * 100).normalize():f}%"
+    lines = [f"Ставки ФОП на {tax['year']} рік (звірено {tax.get('checked')}):",
+             f"- мінімальна зарплата з 1 січня: {tax['min_wage']} грн; прожитковий мінімум працездатних: "
+             f"{tax['subsistence']} грн",
+             f"- мінімальний ЄСВ: {_fmt(tax['esv_min_month'])} грн на місяць ({pct(tax['esv_rate'])} мінімальної зарплати)",
+             f"- 1 група: єдиний податок до {_fmt(g1['single_tax_max_month'])} грн на місяць, військовий збір "
+             f"{_fmt(g1['military_month'])} грн на місяць, ліміт доходу {g1['limit']} грн на рік",
+             f"- 2 група: єдиний податок до {_fmt(g2['single_tax_max_month'])} грн на місяць, військовий збір "
+             f"{_fmt(g2['military_month'])} грн на місяць, ліміт доходу {g2['limit']} грн на рік",
+             f"- 3 група: єдиний податок {pct(g3['single_tax'])} доходу ({pct(g3['single_tax_vat'])} із ПДВ), "
+             f"військовий збір {pct(g3['military'])} доходу, ліміт доходу {g3['limit']} грн на рік",
+             "Джерела: " + "; ".join(str(v) for v in tax.get("sources", {}).values())]
+    return "\n".join(lines)
+
+
+def _plain(v):
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    return f"{v}" if isinstance(v, Decimal) else v
+
+
+def confirm_rates(root: Path, year: int, confirm=None, today: date | None = None) -> dict:
+    """EN: show the prepared table for `year` and, only after Mykola's "yes" in the console, write
+           money\\tax-rates-<year>.json with today's date as the check date. No one to ask -> nothing is written.
+       UA: показати підготовлену таблицю на `year` і лише після «так» Миколи в консолі записати
+           money\\tax-rates-<рік>.json з сьогоднішньою датою звірки. Нікому підтвердити — нічого не пишемо."""
+    today = today or date.today()
+    base = PROPOSED.get(int(year))
+    if base is None:
+        return {"written": False, "text": f"Ставок на {year} у мене немає. Звір їх у податковій і поклади в "
+                                          f"money\\tax-rates-{year}.json (ті самі поля, що в таблиці 2026)."}
+    probs = table_problems(base)
+    if probs:
+        return {"written": False, "text": "Підготовлена таблиця не сходиться: " + "; ".join(probs) + ". Не пишу."}
+    text = rates_text(base)
+    if confirm is None:
+        return {"written": False, "text": text + "\n\nПідтвердити можеш лише ти, у консолі: kharakternyk.bat ставки "
+                                                 f"{year}."}
+    if not confirm(text + "\n\nТи звірив ці цифри з джерелами (або з бухгалтером) і вони правильні?"):
+        return {"written": False, "text": text + "\n\nНе підтверджено — ставок не записав, оцінки на цей рік зупинені."}
+    data = _plain(copy.deepcopy(base))
+    data["checked"] = today.isoformat()
+    data["proposed"] = f"Claude, {base.get('checked')}"
+    data["confirmed_by"] = "Микола, kharakternyk.bat ставки"
+    p = _money_dir(root) / f"tax-rates-{int(year)}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"written": True, "path": str(p),
+            "text": f"Записав ставки на {year} у {p}; звірено {today.isoformat()}. Тепер оцінки на {year} рахуються."}
 
 
 # ---------------------------------------------------------------- tax / податки
@@ -342,7 +467,7 @@ def tax_estimate(income_uah: Decimal, months: int, group: int, vat: bool = False
        UA: ОЦІНКА податків ФОП за `months` місяців. Групи 1, 2 (фіксовано на місяць, ставку встановлює місцева рада;
            без `local_month` береться максимум із позначкою) і 3 (відсоток доходу). ЄСВ — мінімальний. Рахується двічі;
            розбіжність, інший рік чи зламана таблиця -> `stop`, total None."""
-    tax = tax or load_tax(root)
+    tax = tax or load_tax(root, year)
     year = year or int(tax["year"])
     income = _q(income_uah)
     res = {"group": group, "months": months, "income": income, "single_tax": None, "military": None, "esv": None,
@@ -477,8 +602,9 @@ def money_report(root: Path = D, year: int | None = None, quarter: int | None = 
               "декларація; строки: kharakternyk.bat календар.",
               "Підписуєш і подаєш ти сам в Електронному кабінеті платника (Дія.Підпис або КЕП): це вимога закону, я "
               "лише готую цифри. Подаєш сам — і сплачуєш сам."]
-    lines += ["", "Джерела ставок: " + "; ".join(f"{v}" for v in load_tax(root).get("sources", {}).values()),
-              f"Звірено: {load_tax(root).get('checked')}. Курс — офіційний НБУ на день надходження."]
+    tax = load_tax(root, year)
+    lines += ["", f"Ставки на {tax.get('year')}. Джерела: " + "; ".join(f"{v}" for v in tax.get("sources", {}).values()),
+              f"Звірено: {tax.get('checked')}. Курс — офіційний НБУ на день надходження."]
     text = "\n".join(lines) + "\n"
     out = Path(root) / "outbox"
     out.mkdir(parents=True, exist_ok=True)
