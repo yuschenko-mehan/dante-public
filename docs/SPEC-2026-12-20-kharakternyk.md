@@ -203,7 +203,7 @@ Mykola on 2026-12-20: "maintenance of these three and of all next apps" (Poruch,
 
 ## 13. Files and entry points / Файли й запуск
 
-- `dante/kharakternyk.py`, `dante/kharakternyk_money.py`; `kharakternyk.bat` at the repository root.
+- `dante/kharakternyk.py`, `dante/kharakternyk_money.py`, `dante/kharakternyk_cabinet.py`, `dante/kharakternyk_cabinet_sim.py` (§16); `kharakternyk.bat` at the repository root.
 - `python -m dante.kharakternyk [проєкт]` (report: analysis, targets, packages, stops, money summary);
   `publish <проєкт> <платформа>`; `watch [проєкт]`; `дохід|витрата <сума> <валюта> <джерело> [--project] [--note]
   [--date]`; `гроші [рік] [квартал]`; `ціна <ціна> <платформа> [--costs N] [--tax P]`.
@@ -245,3 +245,39 @@ Mykola: "bring the Kharakternyk to the ideal". What did not work and is fixed (t
 
 Not changed here (shared with Chumak): `webform.py`, `daily_agents.py`, `voice.py`, `role_chat.py`.
 Тут не змінено спільних із Чумаком файлів.
+
+## 16. Electronic Cabinet SIMULATOR, 2026-12-29 / СИМУЛЯТОР Електронного кабінету, 29.12.2026
+
+Mykola: "let him file in the simulator already, and when he is ideal he will file with the tax service and keep the
+books"; "high control over him, because it is money and he will see my cards". Tests: `tests/test_kharakternyk_cabinet.py`.
+Микола: «Хай подає в симуляторі уже, а як буде ідеальним то подаватиме в податковій і робитеме облік»; «Контроль
+високий над ним, бо то кошти, і він бачитиме мої карти».
+
+- `dante/kharakternyk_cabinet_sim.py` — a local simulator of the Electronic Cabinet, no network, no signature. It takes
+  the FOP single tax declaration (form F0103309, Minfin order No 578 of 19.06.2015 as amended by order No 57 of
+  31.01.2025; source and row formulas in the module docstring) for group 3, checks it like the cabinet would
+  (form code, simulator mark, type, period ended, RNOKPP control digit if given, rows 05-25 arithmetic in whole kopecks
+  computed independently, rows 13/24 against the previous registered declaration of the year, the running total does
+  not go down, the group 3 limit (excess only in row 07), annex 1 (ESV) only and always with the year declaration with
+  bases not below the minimum wage, a repeated "звітна", "звітна нова" only before the deadline, a late filing noted)
+  and answers with receipt No 1 and receipt No 2 (registered / not accepted with reasons). Journal:
+  `money\cabinet-sim\journal.jsonl`, receipts `money\cabinet-sim\receipts\`. Every receipt, journal line and report
+  says SIMULATOR. Not yet: groups 1-2, the amending declaration, annex 2, holidays; the XML schema of F0103309 is not
+  reproduced, only the form's rows and checks.
+- `dante/kharakternyk_cabinet.py` — builds the declaration from the ledger (running total, NBU rate, VAT -> row 05 at
+  3%, otherwise row 06 at 5%, over the limit -> row 07 at 15%, annex 1 at the minimum base for each month since
+  `fop_registered` in `money\settings.json`), cross-checks rows 12 and 23 with `tax_estimate` (two ways), asks Mykola's
+  yes, files to the simulator, reads receipt No 2, reconciles the receipt with what was sent and with the books now,
+  writes `outbox\kharakternyk\fop\simulator-<рік>-Q<квартал>.md` and the journal. A missing rate, unconfirmed rates
+  of the year or a mismatch -> nothing is filed.
+- Real filing is only DESIGNED: `RealCabinetTransport` is the place for an F0103309 file signed with Mykola's KEP and
+  sent to cabinet.tax.gov.ua; its `submit()` always refuses, and `file()` with any real transport only prepares the
+  declaration and says "sign and submit it yourself". Signing and submitting are always Mykola's.
+- Control: every filing, even to the simulator, needs Mykola's "так" in the console (`kharakternyk.bat симулятор
+  подати [рік] [квартал] [--нова]`; journal: `kharakternyk.bat симулятор`); `redact()` now also masks card data
+  everywhere it is used (ledger, journals, receipts, reports): a card number (13-19 digits passing Luhn) keeps its last
+  4 digits, an IBAN the country and the last 4, CVV/CVC/PIN values become `***`; RNOKPP in the simulator journal keeps
+  only the last 4 digits. No transport has a way to pay, move money or write to a bank; a test checks that no
+  Kharakternyk module holds a card-like number.
+- Керування: кожне подання, навіть у симулятор, — лише з «так» Миколи в консолі; картки масковано до 4 останніх цифр,
+  CVV/PIN — `***`; справжнє подання лише спроєктовано, підпис КЕП і подання — завжди Микола.
