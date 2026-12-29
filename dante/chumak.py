@@ -86,6 +86,44 @@ KNOWN = [
 KNOWN_CHECKED = "Claude знайшов пошуком 20.12.2026"
 AI_RISK = ("Проєкти, зібрані за допомогою ШІ: частина фондів не приймає роботу, здебільшого згенеровану моделями "
            "(так пише NLnet у 2026); перед заявкою прочитай правила кожного місця про ШІ.")
+KNOWN_DATE = "2026-12-20"                    # EN/UA: when KNOWN was checked / коли перевірено KNOWN
+KNOWN_MAX_AGE = 60                           # EN/UA: days; older hints are marked / днів; старші підказки позначено
+
+
+# EN: honesty guards (2026-12-29) live in dante/chumak_guard.py; imported here so C.limits etc. keep working.
+# UA: запобіжники чесності (29.12.2026) — у dante/chumak_guard.py; імпорт тут, тож C.limits тощо працюють.
+from dante.chumak_guard import (RISKY, _limits_block, _today, dates_in, limits, overclaims,  # noqa: E402,F401
+                                past_dates)
+
+
+def known_note(k: dict, today=None) -> str:
+    """EN: a KNOWN note with marks for passed deadlines and for old hints. / UA: примітка KNOWN з позначками."""
+    import datetime
+    note, t = k["note"], _today(today)
+    gone = past_dates(note, t, context=True)
+    if gone:
+        note += f" [ПЕРЕВІРИТИ: дата {', '.join(gone)} уже минула — шукай нову хвилю чи дедлайн]"
+    age = (t - datetime.date.fromisoformat(KNOWN_DATE)).days
+    if age > KNOWN_MAX_AGE:
+        note += f" [підказці {age} днів — умови могли змінитися]"
+    return note
+
+
+def _in_ukraine(c: dict) -> bool:
+    return c.get("direction") == 1 or "україн" in str(c.get("country", "")).casefold()
+
+
+def _activity(root: Path, text: str) -> None:
+    """EN: what Chumak is doing now (the dashboard's agents list reads outbox\\activity\\chumak.txt) — also when
+           started from chumak.bat or daily_agents, not only from the web window.
+       UA: чим Чумак зайнятий зараз (список агентів у веб-панелі читає outbox\\activity\\chumak.txt) — і коли його
+           запущено з chumak.bat чи daily_agents, а не лише з вікна."""
+    try:
+        act = Path(root) / "outbox" / "activity"
+        act.mkdir(parents=True, exist_ok=True)
+        (act / "chumak.txt").write_text(text[:200], encoding="utf-8")
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- project / проєкт
@@ -129,6 +167,16 @@ def publicist_names(root: Path = D) -> set:
     return {P.norm_name(n) for n in re.findall(r"^#{1,4}\s*\d{1,2}\.\s*«([^»]+)»", txt, re.M)}
 
 
+def publicist_urls(root: Path = D) -> set:
+    """EN: link keys of the places in the Publicist report (2026-12-29: a renamed place is still a repeat).
+       UA: ключі посилань місць зі звіту Публіциста (29.12.2026: місце під іншою назвою — теж повтор)."""
+    try:
+        txt = (root / "outbox" / "publicist-report.md").read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return set()
+    return {P._url_key(u.rstrip(".;:")) for u in re.findall(r"^\*\*Посилання:\*\*\s*(https?://\S+)", txt, re.M)}
+
+
 def _known_for(c: dict) -> dict | None:
     nk, uk = P.norm_name(c.get("name", "")), P._url_key(c.get("url", ""))
     for k in KNOWN:
@@ -140,7 +188,7 @@ def _known_for(c: dict) -> dict | None:
 # ---------------------------------------------------------------- profile / профіль
 
 def _profile_prompt(title: str, fx: str) -> str:
-    return (f"ФАКТИ ПРО ПРОЄКТ «{title}» (і тільки вони):\n{fx[:8000]}\n\n"
+    return (f"ФАКТИ ПРО ПРОЄКТ «{title}» (і тільки вони):\n{fx[:8000]}{_limits_block(fx)}\n\n"
             "Опиши проєкт як бізнес: що це, для кого, яку проблему розв'язує, на якій він стадії і як на ньому можна "
             "чесно заробити (2-5 способів: продаж, підписка, пожертви, грант, замовлення, послуги тощо). Чого немає у "
             "фактах — не вигадуй, клади в unknown.\n\nВідповідай ЛИШЕ JSON: {\"what\": \"одне речення\", "
@@ -159,45 +207,62 @@ def _stage_supported(stage: str, fx: str) -> bool:
     return False
 
 
+def _profile_from(d: dict | None, fx: str) -> dict | None:
+    if not d or not str(d.get("what", "")).strip() or not isinstance(d.get("ways"), list):
+        return None
+    ways = []
+    for w in d["ways"]:
+        if isinstance(w, dict) and str(w.get("way", "")).strip():
+            ways.append({k: P._one_line(str(w.get(k, "")))[:300] for k in ("way", "how", "plus", "minus")})
+    if not ways:
+        return None
+    stage = str(d.get("stage", "")).strip().casefold()
+    if stage not in STAGES:
+        stage = f"[ПЕРЕВІРИТИ: стадію — модель написала «{stage[:40]}»]"
+    elif not _stage_supported(stage, fx):
+        stage = f"[ПЕРЕВІРИТИ: стадію — модель написала «{stage}», а у фактах цього немає]"
+    prof = {k: P._one_line(str(d.get(k, "")))[:400] for k in ("what", "who", "problem")}
+    prof.update(stage=stage, ways=ways[:5],
+                unknown=[P._one_line(str(x))[:200] for x in d.get("unknown") or [] if str(x).strip()][:8])
+    shown = json.dumps({k: prof[k] for k in ("what", "who", "problem", "ways")}, ensure_ascii=False)
+    prof["numbers"] = P.numbers_not_in_facts(shown, fx)
+    prof["claims"] = overclaims(shown, fx)
+    return prof
+
+
 def profile(say, fx: str, title: str = "проєкт") -> dict | None:
     """EN: who it is for, the problem, the stage and 2-5 ways to earn (model, JSON, up to 2 attempts).
            A stage with users or sales that the facts do not support is marked; numbers not in the facts are listed.
+           Words that promise more than the facts (2026-12-29: medicine, guarantees, profit) get one more attempt
+           that names them; the profile with fewer such words wins, and what is left is listed in "claims".
        UA: для кого, проблема, стадія і 2-5 способів заробітку (модель, JSON, до 2 спроб). Стадію з користувачами
-           чи продажами без підтвердження у фактах позначено; цифри, яких немає у фактах, — у переліку."""
+           чи продажами без підтвердження у фактах позначено; цифри, яких немає у фактах, — у переліку. Слова, що
+           обіцяють більше за факти (29.12.2026: медицина, гарантії, прибуток), дають ще одну спробу з їх переліком;
+           перемагає профіль з меншою кількістю таких слів, решта — у "claims"."""
     system = voice.system_prompt("chumak", extra="Відповідай лише JSON, без пояснень.")
+    best, ask = None, _profile_prompt(title, fx)
     for _ in range(2):
-        d = P._json(say(system, _profile_prompt(title, fx), max_tokens=2000))
-        if not d or not str(d.get("what", "")).strip() or not isinstance(d.get("ways"), list):
+        prof = _profile_from(P._json(say(system, ask, max_tokens=2000)), fx)
+        if prof is None:
             continue
-        ways = []
-        for w in d["ways"]:
-            if isinstance(w, dict) and str(w.get("way", "")).strip():
-                ways.append({k: P._one_line(str(w.get(k, "")))[:300] for k in ("way", "how", "plus", "minus")})
-        if not ways:
-            continue
-        stage = str(d.get("stage", "")).strip().casefold()
-        if stage not in STAGES:
-            stage = f"[ПЕРЕВІРИТИ: стадію — модель написала «{stage[:40]}»]"
-        elif not _stage_supported(stage, fx):
-            stage = f"[ПЕРЕВІРИТИ: стадію — модель написала «{stage}», а у фактах цього немає]"
-        prof = {k: P._one_line(str(d.get(k, "")))[:400] for k in ("what", "who", "problem")}
-        prof.update(stage=stage, ways=ways[:5],
-                    unknown=[P._one_line(str(x))[:200] for x in d.get("unknown") or [] if str(x).strip()][:8])
-        shown = json.dumps({k: prof[k] for k in ("what", "who", "problem", "ways")}, ensure_ascii=False)
-        prof["numbers"] = P.numbers_not_in_facts(shown, fx)
-        return prof
-    return None
+        if best is None or len(prof["claims"]) < len(best["claims"]):
+            best = prof
+        if not best["claims"]:
+            break
+        ask = (_profile_prompt(title, fx) + "\n\nПопередня відповідь обіцяла більше, ніж кажуть факти: "
+               + ", ".join(f"«{w}»" for w in best["claims"]) + ". Опиши проєкт лише тим, що є у фактах, без цих слів.")
+    return best
 
 
 # ---------------------------------------------------------------- places / місця
 
-def _places_prompt(title: str, fx: str, prof: dict | None, n: int, ban: list[str]) -> str:
+def _places_prompt(title: str, fx: str, prof: dict | None, n: int, ban: list[str], today=None) -> str:
     dirs = "\n".join(f"{i}) {d}" for i, d in DIRECTIONS)
     known = "\n".join(f"- {k['name']} ({k['country']}; напрямок {k['direction']}; {k['url'] or 'посилання знайти'}): "
-                      f"{k['note']}" for k in KNOWN)
+                      f"{known_note(k, today)}" for k in KNOWN)
     who = f"\nПРОФІЛЬ: {json.dumps(prof, ensure_ascii=False)[:1500]}" if prof else ""
     banned = ("\nЦІ МІСЦЯ ВЖЕ Є АБО ВІДКИНУТІ, НЕ ПРОПОНУЙ ЇХ: " + "; ".join(ban[:80])) if ban else ""
-    return (f"ФАКТИ ПРО ПРОЄКТ «{title}» (і тільки вони):\n{fx[:6000]}{who}\n\n"
+    return (f"ФАКТИ ПРО ПРОЄКТ «{title}» (і тільки вони):\n{fx[:6000]}{_limits_block(fx)}{who}\n\n"
             f"Запропонуй {n} РІЗНИХ місць, де цей проєкт можна реалізувати: отримати гроші, покупців, партнерів чи "
             f"замовників. Лише ті, що діють зараз і доступні з України. Розподіли між напрямками:\n{dirs}\n\n"
             f"Відомі місця, які Claude знайшов пошуком 20.12.2026 (візьми ті, що підходять саме цьому проєкту, з тими "
@@ -236,18 +301,20 @@ def clean_places(rows) -> list[dict]:
     return out
 
 
-def plan_places(say, title: str, fx: str, prof: dict | None, n: int = 30, ban: list[str] | None = None) -> list[dict]:
+def plan_places(say, title: str, fx: str, prof: dict | None, n: int = 30, ban: list[str] | None = None,
+                today=None) -> list[dict]:
     """EN: candidate places from the model (JSON), up to 2 attempts. / UA: кандидати від моделі (JSON), до 2 спроб."""
     system = voice.system_prompt("chumak", extra="Відповідай лише JSON, без пояснень.")
     for _ in range(2):
-        d = P._json(say(system, _places_prompt(title, fx, prof, n, ban or []), max_tokens=4000))
+        d = P._json(say(system, _places_prompt(title, fx, prof, n, ban or [], today), max_tokens=4000))
         out = clean_places((d or {}).get("places"))
         if out:
             return out
     return []
 
 
-def select_places(cands: list[dict], links: dict, pub_names: set, total: int = TOTAL, per: int = PER_DIRECTION):
+def select_places(cands: list[dict], links: dict, pub_names: set, total: int = TOTAL, per: int = PER_DIRECTION,
+                  pub_urls: set | None = None):
     """EN: remove repeats, closed, paid-to-start, already-in-the-Publicist and dead-link places; up to `per` per
            direction first, then fill up to `total`; working links first. Returns (chosen, rejected[(name, why)]).
        UA: прибрати повтори, закриті, платні на старті, наявні у Публіциста й мертві посилання; спершу до `per` на
@@ -265,7 +332,7 @@ def select_places(cands: list[dict], links: dict, pub_names: set, total: int = T
             rejected.append((c["name"], "відомо, що закрите"))
         elif c.get("upfront_fee"):
             rejected.append((c["name"], "платне на старті (твоє правило: лише безкоштовне)"))
-        elif nk in pub_names:
+        elif nk in pub_names or (uk and uk in (pub_urls or set())):
             rejected.append((c["name"], "уже є у звіті Публіциста (там — щоб розповісти про проєкт)"))
         elif c.get("url") and links.get(c["url"].rstrip(".;:")) == "dead":
             rejected.append((c["name"], "посилання не відкрилось"))
@@ -296,7 +363,7 @@ def _block_prompt(title: str, fx: str, group: list[tuple[int, dict]]) -> str:
     lines = "\n".join(f"{n}. «{v['name']}» ({v['country'] or '?'}; {v['kind'] or '?'}; "
                       f"{v.get('url') or 'посилання невідоме'})" for n, v in group)
     fmt = "\n".join(f"**{label}:** ..." for _, label in FIELDS)
-    return (f"ФАКТИ ПРО ПРОЄКТ «{title}» (і тільки вони):\n{fx[:7000]}\n\nОпиши РІВНО ці місця, з тими самими номерами "
+    return (f"ФАКТИ ПРО ПРОЄКТ «{title}» (і тільки вони):\n{fx[:7000]}{_limits_block(fx)}\n\nОпиши РІВНО ці місця, з тими самими номерами "
             f"й назвами:\n{lines}\n\nДля кожного — блок рівно в такому вигляді (кожен пункт в один рядок):\n"
             f"## N. «Назва» (країна)\n{fmt}\n\nЩо в пунктах: «Куди» — назва, країна, посилання; «Що дає» — гроші (сума, "
             "якщо знаєш напевно), покупців, менторство чи замовлення; «Хто може подаватись» — чи можна з України, "
@@ -331,8 +398,9 @@ def detail(say, title: str, fx: str, chosen: list[dict]) -> dict:
     return items
 
 
-def render_place(n: int, place: dict, item: dict | None, links: dict) -> str:
-    """EN: one place in a fixed format. / UA: одне місце у сталому вигляді."""
+def render_place(n: int, place: dict, item: dict | None, links: dict, today=None) -> str:
+    """EN: one place in a fixed format; a passed deadline is marked (2026-12-29).
+       UA: одне місце у сталому вигляді; минулий дедлайн позначено (29.12.2026)."""
     head = f"#### {n}. «{place['name']}»" + (f" ({place['country']})" if place.get("country") else "")
     f = (item or {}).get("fields", {})
     out = [head]
@@ -343,11 +411,14 @@ def render_place(n: int, place: dict, item: dict | None, links: dict) -> str:
             url = place.get("url", "")
             out.append(f"- **Посилання:** {url} ({P.LINK_MARK.get(place.get('link'), '❓ не вдалося перевірити')})"
                        if url else "- **Посилання:** немає — знайти офіційний сайт")
+    gone = past_dates(f.get("deadline", ""), today)
+    if gone:
+        out.append(f"- **⚠️ Дедлайн, схоже, минув:** {', '.join(gone)} — перевір, чи є наступний набір.")
     if place.get("equity"):
         out.append("- **⚠️ Бере частку в проєкті:** перед підписанням прочитай умови, скільки й за що.")
     k = _known_for(place)
     if k:
-        out.append(f"- **{KNOWN_CHECKED}:** {k['note']}")
+        out.append(f"- **{KNOWN_CHECKED}:** {known_note(k, today)}")
     miss = P.missing_fields(item, FIELDS)
     if miss:
         out.append("- **⚠️ Неповно:** бракує — " + ", ".join(miss))
@@ -362,7 +433,7 @@ def plan_steps(say, fx: str, chosen: list[dict], items: dict, title: str = "пр
     brief = "\n".join(f"{n}. {v['name']} — {P._one_line(items.get(n, {}).get('fields', {}).get('next', ''))[:160]}"
                       for n, v in enumerate(chosen, 1))
     d = P._json(say(voice.system_prompt("chumak", extra="Відповідай лише JSON."),
-                    f"ФАКТИ ПРО ПРОЄКТ «{title}»:\n{fx[:3000]}\n\nМІСЦЯ:\n{brief}\n\nСклади план дій автора: 3-7 кроків "
+                    f"ФАКТИ ПРО ПРОЄКТ «{title}»:\n{fx[:3000]}{_limits_block(fx)}\n\nМІСЦЯ:\n{brief}\n\nСклади план дій автора: 3-7 кроків "
                     "по черзі, від найпростішого й найкориснішого, без дат. Кожен крок — одна дія; place — номер місця "
                     "або 0. JSON: {\"steps\": [{\"do\": \"дія\", \"place\": 0, \"done_when\": \"як зрозуміти, що "
                     "зроблено\"}]}", max_tokens=1500))
@@ -398,7 +469,7 @@ def summary(title: str, chosen: list[dict], steps: list[dict]) -> str:
     k = len(chosen)
     if not k:
         return f"Для проєкту «{title}» цього разу жодного місця не знайшов: моделі не відповіли або всі пропозиції відпали."
-    ua = sum(1 for c in chosen if c["direction"] == 1)
+    ua = sum(1 for c in chosen if _in_ukraine(c))
     ok = sum(1 for c in chosen if c.get("link") == "ok")
     s = (f"Для проєкту «{title}» знайшов {k} {voice.plural(k, ('місце', 'місця', 'місць'))} для реалізації: "
          f"в Україні {ua}, у світі {k - ua}.")
@@ -432,7 +503,7 @@ def _write(root: Path, title: str, text: str, data: dict | None = None) -> None:
 
 
 def handoff_data(title: str, project: str, day: str, prof: dict | None, chosen: list[dict], items: dict,
-                 steps: list[dict]) -> dict:
+                 steps: list[dict], fx: str = "", today=None) -> dict:
     """EN: what the next role needs: the profile, every place with its link status and points, the plan.
            Model text stays marked as proposals ("checked": false) except the link status.
        UA: що потрібно наступній ролі: профіль, кожне місце зі станом посилання й пунктами, план.
@@ -442,18 +513,59 @@ def handoff_data(title: str, project: str, day: str, prof: dict | None, chosen: 
         k = _known_for(c)
         places.append({"n": n, "name": c["name"], "country": c.get("country", ""), "direction": c["direction"],
                        "kind": c.get("kind", ""), "url": c.get("url", ""), "link": c.get("link", "none"),
-                       "equity": bool(c.get("equity")), "known_note": k["note"] if k else "",
+                       "equity": bool(c.get("equity")), "known_note": known_note(k, today) if k else "",
                        "fields": {key: P._one_line(items.get(n, {}).get("fields", {}).get(key, ""))
                                   for key, _ in FIELDS},
+                       "deadline_passed": past_dates(items.get(n, {}).get("fields", {}).get("deadline", ""), today),
                        "checked": False})
     return {"version": HANDOFF_VERSION, "made_by": "chumak", "made_at": day, "project": project or "dante",
             "title": title, "profile": prof, "places": places, "steps": steps, "next_role": "kharakternyk",
+            # EN/UA: 2026-12-29, additive (version stays 1) / додано, версія та сама
+            "limits": limits(fx), "claims_not_in_facts": _report_claims(prof, items, steps, fx),
             "note": HANDOFF_NOTE}
 
 
-def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root: Path = D) -> dict | None:
+def _report_claims(prof: dict | None, items: dict, steps: list[dict], fx: str) -> list[str]:
+    """EN: risky words in everything the model wrote about the project. / UA: ризиковані слова в усьому тексті моделі."""
+    parts = [json.dumps({k: prof.get(k) for k in ("what", "who", "problem", "ways")}, ensure_ascii=False)] if prof else []
+    parts += [it.get("fields", {}).get(k, "") for it in items.values() for k in ("fit", "gives", "next")]
+    parts += [s.get("do", "") for s in steps]
+    return overclaims("\n".join(parts), fx)
+
+
+def _no_places(root: Path, title: str, day: str) -> None:
+    """EN: the models gave no places: say so on top of the latest report and keep the previous text below it
+           (2026-12-29: before, nothing was written and the window still showed the old report as if it were new).
+       UA: моделі не дали місць: сказати про це над останнім звітом і лишити попередній текст під ним
+           (29.12.2026: раніше нічого не писалось, і вікно показувало старий звіт, ніби новий)."""
+    latest = Path(root) / "outbox" / "chumak-report.md"
+    try:
+        old = latest.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        old = ""
+    old = re.sub(r"^> ⚠️ .*?\n\n", "", old, flags=re.S) if old.startswith("> ⚠️ ") else old
+    note = (f"> ⚠️ {day}: новий звіт для «{title}» не вийшов — безкоштовні моделі не дали жодного місця (немає "
+            "відповіді або ліміт). Спробуй ще раз пізніше." + (" Нижче — попередній звіт." if old.strip() else "") + "\n\n")
+    try:
+        latest.parent.mkdir(parents=True, exist_ok=True)
+        latest.write_text(note + old, encoding="utf-8")
+    except Exception:
+        pass
+
+
+def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root: Path = D,
+           today=None) -> dict | None:
     """EN: build and write outbox\\chumak\\<project>.md (+ chumak-report.md). Returns stats, or None when the model
            gave no places. UA: зібрати й записати звіт. Повертає підсумок або None, якщо модель не дала місць."""
+    st = _report(project, about, say, fetch, root, _today(today))
+    if st is None:
+        _activity(root, "моделі не дали місць; попередній звіт лишився")
+    else:
+        _activity(root, f"звіт готовий: {st['places']} {voice.plural(st['places'], ('місце', 'місця', 'місць'))}")
+    return st
+
+
+def _report(project: str, about: str, say, fetch, root: Path, today) -> dict | None:
     title, fx = project_facts(root, project, about)
     day = time.strftime("%Y-%m-%d %H:%M")
     empty = {"places": 0, "ukraine": 0, "world": 0, "links_ok": 0, "incomplete": 0, "rejected": 0}
@@ -466,19 +578,21 @@ def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root
                             "проєкт: що це, для кого, що вже працює\".\n")
         return empty
     say = say or P._default_say()
+    _activity(root, f"шукає, де реалізувати «{title}»")
     prof = profile(say, fx, title)
-    cands = plan_places(say, title, fx, prof)
+    cands = plan_places(say, title, fx, prof, today=today)
     if not cands:
+        _no_places(root, title, day)
         return None
-    pub = publicist_names(root)
+    pub, pub_u = publicist_names(root), publicist_urls(root)
     links = P.check_links([c["url"] for c in cands if c.get("url")], fetch=fetch)
-    chosen, rejected = select_places(cands, links, pub)
+    chosen, rejected = select_places(cands, links, pub, pub_urls=pub_u)
     if len(chosen) < ENOUGH:
         more = plan_places(say, title, fx, prof, n=TOTAL - len(chosen) + 8,
-                           ban=[c["name"] for c in cands] + sorted(pub))
+                           ban=[c["name"] for c in cands] + sorted(pub), today=today)
         if more:
             links.update(P.check_links([c["url"] for c in more if c.get("url")], fetch=fetch))
-            chosen, rejected = select_places(cands + more, links, pub)
+            chosen, rejected = select_places(cands + more, links, pub, pub_urls=pub_u)
     items = detail(say, title, fx, chosen)
     extra = [u for it in items.values() for v in it.get("fields", {}).values() for u in P.URL_RE.findall(v)]
     links.update(P.check_links([u for u in extra if u.rstrip(".;:") not in links], fetch=fetch))
@@ -487,8 +601,14 @@ def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root
     body = [f"# Чумак — {title} — {day}", "", summary(title, chosen, steps), "", "---", "", "## Що це і для кого"]
     if prof:
         body += [f"- **Що:** {prof['what']}", f"- **Для кого:** {prof['who'] or 'перевірити'}",
-                 f"- **Яку проблему розв'язує:** {prof['problem'] or 'перевірити'}", f"- **Стадія:** {prof['stage']}",
-                 "", "## Як заробити"]
+                 f"- **Яку проблему розв'язує:** {prof['problem'] or 'перевірити'}", f"- **Стадія:** {prof['stage']}"]
+        lim = limits(fx)
+        if lim:
+            body += ["- **Чим проєкт не є (з фактів):** " + " ".join(x.rstrip(".") + "." for x in lim)]
+        if prof.get("claims"):
+            body += ["- **⚠️ Опис обіцяє більше за факти:** " + ", ".join(f"«{w}»" for w in prof["claims"]) +
+                     " — цього немає у фактах про проєкт; виправ опис, перш ніж кудись подавати."]
+        body += ["", "## Як заробити"]
         body += [f"{i}. **{w['way']}:** {w['how'] or '—'}. Плюс: {w['plus'] or '—'}. Мінус: {w['minus'] or '—'}."
                  for i, w in enumerate(prof["ways"], 1)]
     else:
@@ -499,7 +619,7 @@ def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root
         group = [(n, c) for n, c in enumerate(chosen, 1) if c["direction"] == d]
         if group:
             body += ["", f"### {d}. {label[:1].upper() + label[1:]}" if d else "### Інше", ""]
-            body += [render_place(n, c, items.get(n), links) + "\n" for n, c in group]
+            body += [render_place(n, c, items.get(n), links, today) + "\n" for n, c in group]
     body += ["## План дій", "Кроки по черзі, без дат. Кожен робиш ти; я нічого не подаю і не оплачую.", ""]
     for i, s in enumerate(steps, 1):
         where = f" (місце №{s['place']} «{chosen[s['place'] - 1]['name']}»)" if s["place"] else ""
@@ -523,6 +643,14 @@ def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root
     weak = sum(1 for n in range(1, len(chosen) + 1) if P.missing_fields(items.get(n), FIELDS))
     if weak:
         check.append(f"Неповних описів: {weak}.")
+    gone = [chosen[n - 1]["name"] for n in range(1, len(chosen) + 1)
+            if past_dates(items.get(n, {}).get("fields", {}).get("deadline", ""), today)]
+    if gone:
+        check.append("Дедлайн, схоже, минув: " + ", ".join(gone) + " — шукай наступний набір або відкинь.")
+    claims = _report_claims(prof, items, steps, fx)
+    if claims:
+        check.append("Слова, яких немає у фактах про проєкт (звіт може обіцяти зайве — медицину, гарантії, прибуток): "
+                     + ", ".join(f"«{w}»" for w in claims) + ".")
     text_so_far = "\n".join(body)
     rus = voice.find_russianisms(text_so_far)
     if rus:
@@ -533,9 +661,10 @@ def report(project: str = "", about: str = "", say=None, fetch=P.check_url, root
     body += ["", "## Далі", HANDOFF_NOTE + f" Дані для нього: outbox\\chumak\\{_slug(title)}.json."]
     body += ["", f"Посилання перевірені {day} запитом до сайту. Решту пише модель — це пропозиції, а не перевірені "
                  "факти. Нічого нікуди не подано і не оплачено."]
-    _write(root, title, "\n".join(body) + "\n", handoff_data(title, project, day, prof, chosen, items, steps))
-    return {"places": len(chosen), "ukraine": sum(1 for c in chosen if c["direction"] == 1),
-            "world": sum(1 for c in chosen if c["direction"] != 1),
+    _write(root, title, "\n".join(body) + "\n",
+           handoff_data(title, project, day, prof, chosen, items, steps, fx, today))
+    return {"places": len(chosen), "ukraine": sum(1 for c in chosen if _in_ukraine(c)),
+            "world": sum(1 for c in chosen if not _in_ukraine(c)),
             "links_ok": sum(1 for c in chosen if c.get("link") == "ok"), "incomplete": weak, "rejected": len(rejected)}
 
 
@@ -550,7 +679,11 @@ def main(argv=None) -> int:
         del argv[i:i + 2]
     project = argv[0] if argv else ""
     st = report(project=project, about=about)
-    print(st if st is not None else "chumak: no places from the models / моделі не дали місць")
+    if st is None:
+        print("chumak: no places from the models / моделі не дали місць; попередній звіт лишився")
+        return 1
+    print(st)
+    print(f"chumak: report / звіт: {D / 'outbox' / 'chumak-report.md'}")
     return 0
 
 

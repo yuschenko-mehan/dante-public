@@ -124,3 +124,45 @@ DANTE, long memory, answers from files, honest about what is not checked.
 - Security is the dashboard's own: the window page carries the token in `<meta name="dante-token">` and adds
   `X-Dante-Token` to its fetch calls; every POST needs the token and the own Origin and Host (`request_allowed`).
   Безпека та сама, що й у веб-панелі: токен, Origin, Host.
+
+## 7. Polish of 2026-12-29 / Доробка 29.12.2026
+
+Mykola, 2026-12-29: "bring Chumak to the ideal". What did not work or was missing, and what was done.
+Микола 29.12.2026: «довести Чумака до ідеалу». Що не працювало або бракувало, і що зроблено.
+
+1. Honesty about the project / Чесність про проєкт. On the PC (21.12) Chumak described TerraCode, a research tool, as an
+   engine of "personalised phytotherapy protocols". New module `dante/chumak_guard.py` (standard library only):
+   `limits(fx)` — up to 6 sentences of the facts that say what the project is not or has not yet ("не є", "не
+   замінює", "лише для досліджень", "поки немає", "not intended" ...); they go into every prompt (profile, places,
+   blocks, plan) as "ОБМЕЖЕННЯ З ФАКТІВ". `overclaims(text, fx)` — words with a risky stem (medicine, therapy,
+   protocol, personalised, guarantee, certified, approved, profit, million ...) that no word of the facts has.
+   The profile gets one more attempt that names such words; the profile with fewer of them wins; the rest stays in
+   `profile["claims"]`. The report shows "Чим проєкт не є (з фактів)" and "⚠️ Опис обіцяє більше за факти", and
+   "Перевірити" lists the risky words of everything the model wrote (profile, "Що дає", "Чому підходить",
+   "Наступний крок", plan).
+   Обмеження з фактів ідуть у кожне питання до моделі; слова, що обіцяють більше за факти, — ще одна спроба профілю
+   і позначки у звіті.
+2. Dates / Дати. `past_dates(text, today, context=False)` reads "03.01.2027", "2027-01-03", "3 січня 2027",
+   "January 3, 2027". A passed date in a place's "Дедлайн" gives "⚠️ Дедлайн, схоже, минув" and a line in
+   "Перевірити". `known_note(k, today)` marks a KNOWN hint whose deadline (a date after a deadline word, so "з
+   01.01.2026" is not one) has passed, and every hint older than 60 days after `KNOWN_DATE`; both in the prompt and
+   in the report. `report(..., today=None)` takes the day for tests.
+   Минулі дедлайни й застарілі підказки позначено.
+3. No places / Немає місць. `report()` still returns None, and now puts a dated note "> ⚠️ … новий звіт … не вийшов"
+   on top of `chumak-report.md`, keeping the previous report below it (notes do not stack); before, nothing was
+   written and the window showed the old report as new. `main()` returns 1 then and prints where the report is.
+   Чесна примітка над попереднім звітом.
+4. Activity / Активність. `report()` writes `outbox\activity\chumak.txt` (searching, report ready with the count,
+   or no places) — also when started from `chumak.bat` or `daily_agents`, not only from the web window.
+5. Publicist repeats by link too (`publicist_urls`, `select_places(..., pub_urls=)`). / Повтор Публіциста — і за
+   посиланням.
+6. Ukraine is counted by direction 1 or by country "Україна" (a Ukrainian accelerator is not "world").
+   Україна рахується за напрямком 1 або за країною.
+7. Hand-over JSON, additive, version stays 1: `limits`, `claims_not_in_facts`, per place `deadline_passed`, and
+   `known_note` with the marks. / Нові поля в JSON передачі, версія та сама.
+8. Conversation / Розмова: the rules point to Kharakternyk's own window `/role/kharakternyk` (it exists now), forbid
+   medical, certified or profit claims and passed deadlines; `evidence()` lists the folders in `projects`.
+9. `chumak.bat` opens the report under the Dante root from `dante.paths`, not a fixed `C:\DANTE`.
+
+Not changed / Не змінено: Chumak still runs only on request (not in the daily `all`), as in §4; shared files
+(`webform.py`, `voice.py`, `publicist.py`, `kharakternyk*.py`) are not touched. Tests: `tests/test_chumak_polish.py`.
