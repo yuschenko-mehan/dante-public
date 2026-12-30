@@ -1,0 +1,7 @@
+{
+ "_note": "ЗАПОВНИТИ: відповіді анкети вікового рейтингу (IARC) у Play Console.",
+ "category": "ЗАПОВНИТИ: напр. Utility, Education, Game",
+ "answers": {"violence": "ЗАПОВНИТИ", "sexual_content": "ЗАПОВНИТИ", "language": "ЗАПОВНИТИ",
+             "controlled_substances": "ЗАПОВНИТИ", "gambling": "ЗАПОВНИТИ", "user_interaction": "ЗАПОВНИТИ",
+             "shares_location": "ЗАПОВНИТИ", "digital_purchases": "ЗАПОВНИТИ"}
+}

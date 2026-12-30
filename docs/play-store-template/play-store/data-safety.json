@@ -1,0 +1,8 @@
+{
+ "_note": "ЗАПОВНИТИ: відповіді для розділу Data safety у Play Console. Лише те, що застосунок справді робить.",
+ "collects_data": "ЗАПОВНИТИ: true або false",
+ "shares_data": "ЗАПОВНИТИ: true або false",
+ "data_types": ["ЗАПОВНИТИ: напр. location, contacts, none"],
+ "encrypted_in_transit": "ЗАПОВНИТИ: true або false",
+ "deletion_request": "ЗАПОВНИТИ: як користувач просить видалити дані, або none"
+}

@@ -669,9 +669,15 @@ def _report(project: str, about: str, say, fetch, root: Path, today) -> dict | N
 
 
 def main(argv=None) -> int:
-    """EN: python -m dante.chumak [project] [--about "text"]. / UA: python -m dante.chumak [проєкт] [--about "опис"]."""
+    """EN: python -m dante.chumak [project] [--about "text"]. / UA: python -m dante.chumak [проєкт] [--about "опис"].
+       EN: python -m dante.chumak --play <project|path>: Google Play readiness (dante/chumak_play.py), no model.
+       UA: python -m dante.chumak --play <проєкт|шлях>: готовність до Google Play (dante/chumak_play.py), без моделі."""
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
+    if "--play" in argv:
+        from dante import chumak_play
+        argv.remove("--play")
+        return chumak_play.main(argv)
     about = ""
     if "--about" in argv:
         i = argv.index("--about")

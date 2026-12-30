@@ -166,3 +166,13 @@ Mykola, 2026-12-29: "bring Chumak to the ideal". What did not work or was missin
 
 Not changed / Не змінено: Chumak still runs only on request (not in the daily `all`), as in §4; shared files
 (`webform.py`, `voice.py`, `publicist.py`, `kharakternyk*.py`) are not touched. Tests: `tests/test_chumak_polish.py`.
+
+## Google Play readiness (29.12.2026) / Готовність до Google Play
+
+Mykola, 29.12.2026: «кожен реліз готуй додатково як на плеймаркет за умови що воно вже готово» і «цю підготовку має
+координувати і контролювати Чумак». `python -m dante.chumak --play <проєкт|шлях>` (`chumak.bat --play …`) runs
+`dante/chumak_play.py`: it reads `play-store/` of the project and writes `outbox\chumak\play-<project>.md/.json`
+with «що є / чого бракує» (10 items: AAB release build, signing only on the PC, listing uk and en, phone screenshots,
+icon, feature graphic, privacy policy, Data safety, content rating). Only what is found in files; «ЗАПОВНИТИ» counts
+as a draft; no model, no network, nothing is uploaded to Play Console. Template and list:
+`docs/play-store-template/README.md`. Tests: `tests/test_chumak_play.py`.
