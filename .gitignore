@@ -7,3 +7,6 @@ dante.toml
 models.json
 *.pyc
 chrome-dante/
+
+# EN/UA: jsdom for the demo DOM tests (npm ci in tests/js) / jsdom для тестів демо
+tests/js/node_modules/

@@ -1,0 +1,9 @@
+{
+  "name": "dante-demo-dom-tests",
+  "private": true,
+  "description": "jsdom harness for the DANTE dashboard demo (tests/test_demo_mode.py). Not shipped.",
+  "type": "module",
+  "dependencies": {
+    "jsdom": "31.0.1"
+  }
+}

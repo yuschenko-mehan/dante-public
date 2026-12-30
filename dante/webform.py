@@ -828,6 +828,9 @@ def save_upload(name: str, data: str) -> str:
     return note
 
 
+# EN/UA: demo mode (docs/DEMO.md) / демо-режим
+from dante.demo_js import FETCH_JS, DEMO_JS  # noqa: E402
+
 PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="dante-token" content="__DANTE_TOKEN__"><title>Данте</title><style>
 :root{--bg:#f3f3f3;--card:#fff;--ink:#1b1b1b;--sub:#5b5b5b;--accent:#0067c0;--line:#e5e5e5;--me:#d8ecff;--ok:#0f7b0f;--warn:#b10e1c}
@@ -852,28 +855,34 @@ a{color:var(--accent)}
 .arch{background:#8a6d00}.arch.paused{background:var(--warn)}
 .mon{display:flex;flex-direction:column;gap:6px}.monrow{font-size:13px;display:flex;align-items:center;gap:8px}
 .monrow .dot{animation:none;flex:0 0 auto}.dot.on{background:#2ea043}.dot.off{background:#6e7681}
-</style></head><body><div class="wrap">
-<h1>Данте</h1><p class="sub">Дружній пульт · локально · пиши запит (Enter) або кинь файл</p>
+.demo-btn{background:#7a3db8;padding:6px 14px;font-size:13px;vertical-align:middle}
+.demo-hl{outline:3px solid #ff8c00!important;outline-offset:3px;box-shadow:0 0 0 7px rgba(255,140,0,.28)!important;border-radius:10px;transition:outline .2s}
+#demo-panel{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:min(760px,96vw);z-index:9999;background:var(--card);color:var(--ink);border:2px solid #7a3db8;border-radius:16px;padding:10px 14px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+#demo-panel .row{margin-top:8px;flex-wrap:wrap}#demo-panel button{padding:7px 12px;font-size:13px}#demo-exit{background:var(--warn)}
+#demo-cap{font-size:14px;line-height:1.4}#demo-cap b{color:#7a3db8}#demo-res{font-size:12px;color:var(--sub);margin-top:4px}
+body.demo-on .wrap{padding-bottom:170px}
+</style></head><body data-page="main"><div class="wrap">
+<h1>Данте <button id="demo-start" class="demo-btn" onclick="demoStart()" title="Данте сам покаже, як ним користуватися: покроково, у пісочниці">🎬 Демо</button></h1><p class="sub">Дружній пульт · локально · пиши запит (Enter) або кинь файл</p>
 <div class="bar" id="bar">завантаження…</div>
 <div class="row" id="archrow" style="margin-top:10px"><button id="arch" class="arch" onclick="toggleArchant()">…</button><span class="sub" id="archinfo" style="align-self:center"></span></div>
 <div class="sub" id="hier" style="margin-top:6px"></div>
 <div class="chat" id="chat"></div>
-<div class="row"><textarea id="in" placeholder="Напиши Данте… (Enter — надіслати)"></textarea><button onclick="send()">Надіслати</button><button onclick="toRailway()" title="Віддати задачу на код Залізниці (хмарні ШІ + додаткові потяги)">🚂 Залізниці</button></div>
+<div class="row"><textarea id="in" placeholder="Напиши Данте… (Enter — надіслати)"></textarea><button id="btn-send" onclick="send()">Надіслати</button><button id="btn-railway" onclick="toRailway()" title="Віддати задачу на код Залізниці (хмарні ШІ + додаткові потяги)">🚂 Залізниці</button></div>
 <div id="drop">📎 Кинь сюди файл (зображення — опише зором; текст — покаже вміст) або клікни</div>
 <input type="file" id="file" style="display:none">
 <div class="grid">
   <div class="card full"><h3>🖥 Монітори агентів</h3><div class="mon" id="monitors">…</div></div>
   <div class="card full"><h3>🧠 Моделі ШІ (підключення і перевірка)</h3><div id="models">…</div>
-   <div class="row" style="margin-top:8px"><button onclick="chkModels()">Перевірити всі</button><span class="sub" id="mstate"></span></div>
+   <div class="row" style="margin-top:8px"><button id="btn-models-check" onclick="chkModels()">Перевірити всі</button><span class="sub" id="mstate"></span></div>
    <details style="margin-top:8px"><summary>➕ Підключити нову безкоштовну модель</summary>
-   <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px"><input id="m_name" placeholder="назва (напр. mistral-free)"><input id="m_url" placeholder="адреса API (https://…/v1)" size="34"><input id="m_model" placeholder="модель (id)"><input id="m_key" type="password" placeholder="ключ (лише ти вводиш)" autocomplete="off"><button onclick="addModel()">Додати і перевірити</button></div>
+   <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px"><input id="m_name" placeholder="назва (напр. mistral-free)"><input id="m_url" placeholder="адреса API (https://…/v1)" size="34"><input id="m_model" placeholder="модель (id)"><input id="m_key" type="password" placeholder="ключ (лише ти вводиш)" autocomplete="off"><button id="btn-model-add" onclick="addModel()">Додати і перевірити</button></div>
    <p class="sub">Ключ іде одразу в keys.txt і назад не показується. Платні моделі тут не вмикаються — лише з твого окремого дозволу.</p></details></div>
   <div class="card full"><h3>⚡ Активність</h3><div class="act" id="activity">…</div></div>
   <div class="card full"><h3>📌 Що від тебе треба</h3><div class="md" id="for_you">…</div></div>
   <div class="card full"><h3>🩺 Самолікування (що зламалось → що Данте зробив → результат)</h3><div class="md" id="selfheal">…</div></div>
   <div class="card full"><h3>📁 Вікно проєктів</h3><div class="md" id="projects">…</div></div>
   <div class="card full"><h3>💬 Розмова з Публіцистом (окремо, довга пам'ять, з доказами)</h3><div class="chat md" id="pchat" style="max-height:520px"></div>
-   <div class="row"><textarea id="pin" placeholder="Питання Публіцисту… (Enter — надіслати). Він читає все, крім секретів, і показує файли-докази."></textarea><button onclick="psend()">Спитати</button></div></div>
+   <div class="row"><textarea id="pin" placeholder="Питання Публіцисту… (Enter — надіслати). Він читає все, крім секретів, і показує файли-докази."></textarea><button id="btn-psend" onclick="psend()">Спитати</button></div></div>
   <div class="card full"><h3>📣 Публіцист</h3><div class="md" id="publicist">…</div></div>
   <div class="card full"><h3>🐂 Чумак (де реалізувати проєкт і як заробити) · <a href="/role/chumak" target="_blank" rel="noopener">відкрити вікно й розмову</a></h3><div class="md" id="chumak">…</div></div>
   <div class="card full"><h3>🗡️ Характерник (розміщення, гроші, ФОП, податки) · <a href="/role/kharakternyk" target="_blank" rel="noopener">відкрити вікно й розмову</a></h3><div class="md" id="kharakternyk">…</div></div>
@@ -885,8 +894,7 @@ a{color:var(--accent)}
   <div class="card full"><h3>🔧 Квитки Майстра</h3><pre id="tickets">…</pre></div>
   <div class="card full"><h3>🌅 Ранковий промінь</h3><div class="md" id="beam">…</div></div>
 </div></div><script>
-(()=>{const tk=document.querySelector('meta[name="dante-token"]').content;const f0=window.fetch.bind(window);
-window.fetch=(u,o={})=>{o=Object.assign({},o);o.headers=Object.assign({},o.headers||{},{'X-Dante-Token':tk});return f0(u,o);};})();
+__FETCH_JS__
 const chat=document.getElementById('chat'),inp=document.getElementById('in'),drop=document.getElementById('drop'),file=document.getElementById('file');
 function add(t,w){const d=document.createElement('div');d.className='msg '+(w||'d');d.textContent=t;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d;}
 async function send(){const m=inp.value.trim();if(!m)return;const saved=inp.value;inp.value='';add(m,'me');const x=add('Керманич думає…','d');
@@ -934,7 +942,9 @@ async function phist(){try{const j=await(await fetch('/api/publicist/history')).
 async function projects(){try{const j=await(await fetch('/api/projects')).json();document.getElementById('projects').innerHTML='<p class="sub">джерело: '+esc(j.source||'')+'</p><table><tr><th>проєкт</th><th>стан</th><th>файли</th></tr>'+(j.items||[]).map(p=>'<tr><td><b>'+esc(p.id)+'</b></td><td>'+esc(String(p.status))+'</td><td>'+esc((p.files||[]).join(', '))+'</td></tr>').join('')+'</table>'+((j.conflicts||[]).length?'<p>⚠️ можливі конфлікти: '+esc(j.conflicts.join('; '))+'</p>':'');}catch(e){}}
 async function monitors(){try{const m=await(await fetch('/api/monitors')).json();const el=document.getElementById('monitors');el.innerHTML=(m.agents||[]).map(a=>`<div class="monrow"><span class="dot ${a.running?'on':'off'}"></span><b>${a.name}</b> — ${a.doing||(a.running?'працює':'простій')}${a.age?' · '+a.age:''}</div>`).join('');}catch(e){}}
 add('Данте тут. Став запит, кинь файл або дивись звіти нижче.','d');refresh();monitors();models();phist();projects();setInterval(projects,30000);setInterval(refresh,15000);setInterval(monitors,10000);setInterval(models,20000);
+__DEMO_JS__
 </script></body></html>"""
+PAGE = PAGE.replace("__FETCH_JS__", FETCH_JS).replace("__DEMO_JS__", DEMO_JS)
 
 
 def _between(text: str, start: str, end: str, fallback: str) -> str:
@@ -952,19 +962,18 @@ _PAGE_MD = _between(PAGE, "function esc(", "async function models(",
 
 ROLE_PAGE = r"""<!doctype html><html lang="uk"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="dante-token" content="__DANTE_TOKEN__">
-<title>Данте — __TITLE__</title>__CSS__</head><body><div class="wrap">
-<h1>__ICON__ __TITLE__</h1><p class="sub">__ABOUT__ · <a href="/">повернутись до Данте</a></p>
+<title>Данте — __TITLE__</title>__CSS__</head><body data-page="role" data-role="__KEY__"><div class="wrap">
+<h1>__ICON__ __TITLE__ <button id="demo-start" class="demo-btn" onclick="demoStart()" title="Данте сам покаже, як ним користуватися: покроково, у пісочниці">🎬 Демо</button></h1><p class="sub">__ABOUT__ · <a href="/">повернутись до Данте</a></p>
 <div class="grid">
  <div class="card full"><h3>💬 Розмова</h3><div class="chat md" id="rchat" style="max-height:560px"></div>
-  <div class="row"><textarea id="rin" placeholder="__PLACEHOLDER__"></textarea><button onclick="rsend()">Спитати</button></div></div>
+  <div class="row"><textarea id="rin" placeholder="__PLACEHOLDER__"></textarea><button id="btn-rsend" onclick="rsend()">Спитати</button></div></div>
  <div class="card full"><h3>📋 Зібрати новий звіт</h3>
   <div class="row" style="flex-wrap:wrap"><input id="rproj" placeholder="проєкт (порожньо — сам Данте)" size="28">
-  <input id="rabout" placeholder="коротко: що це і для кого (необов'язково)" size="48"><button onclick="rrun()">Зібрати звіт</button></div>
+  <input id="rabout" placeholder="коротко: що це і для кого (необов'язково)" size="48"><button id="btn-rrun" onclick="rrun()">Зібрати звіт</button></div>
   <p class="sub" id="rstate"></p></div>
  <div class="card full"><h3>📄 Останній звіт</h3><div class="md" id="rrep" style="max-height:900px">…</div></div>
 </div></div><script>
-(()=>{const tk=document.querySelector('meta[name="dante-token"]').content;const f0=window.fetch.bind(window);
-window.fetch=(u,o={})=>{o=Object.assign({},o);o.headers=Object.assign({},o.headers||{},{'X-Dante-Token':tk});return f0(u,o);};})();
+__FETCH_JS__
 const HELLO=__HELLO__;
 __MD__
 const rchat=document.getElementById('rchat'),rin=document.getElementById('rin');
@@ -977,7 +986,9 @@ async function rrep(){try{const j=await(await fetch('/api/role/__KEY__/report'))
 async function rrun(){const b={project:document.getElementById('rproj').value.trim(),about:document.getElementById('rabout').value.trim()};
  try{const r=await fetch('/api/role/__KEY__/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});document.getElementById('rstate').textContent=(await r.json()).answer||'';}catch(e){document.getElementById('rstate').textContent='Помилка: '+e;}}
 rhist();rrep();setInterval(rrep,30000);
+__DEMO_JS__
 </script></body></html>"""
+ROLE_PAGE = ROLE_PAGE.replace("__FETCH_JS__", FETCH_JS).replace("__DEMO_JS__", DEMO_JS)
 
 
 def role_page(key: str, token: str) -> str | None:
@@ -1025,16 +1036,29 @@ class H(BaseHTTPRequestHandler):
         """EN: True if allowed; otherwise answer 403 and return False. / UA: True — можна; інакше 403."""
         port = self.server.server_address[1]
         ok, why = request_allowed(method, self.path, self.headers, _TOKEN["v"] or load_or_make_token(), port)
+        self._why = why
         if not ok:
             self._send(403, f"forbidden: {why}".encode("utf-8"), "text/plain; charset=utf-8")
         return ok
 
+    def _demo(self, method: str, data, sid: str):
+        """EN: a request of a demo tab: answered by the sandbox (dante/demo.py), NEVER by the real handlers.
+        UA: запит демо-вкладки: відповідає пісочниця (dante/demo.py), НІКОЛИ не справжні обробники."""
+        from dante import demo
+        if getattr(self, "_why", "") != "token":
+            return self._send(403, b"forbidden: demo needs token", "text/plain; charset=utf-8")
+        code, obj = demo.handle(method, self.path, data, sid, ROLE_WINDOWS)
+        return self._json(obj, code)
+
     def do_GET(self):
         if not self._guard("GET"):
             return
+        demo_sid = (self.headers.get("X-Dante-Demo") or "").strip()
+        if demo_sid:
+            return self._demo("GET", {}, demo_sid)
         if self.path.startswith("/api/pisar/"):
             return self._pisar_get()
-        if self.path in ("/", "/index.html"):
+        if self.path.split("?", 1)[0] in ("/", "/index.html"):
             tk = _TOKEN["v"] or load_or_make_token()
             self._send(200, PAGE.replace("__DANTE_TOKEN__", tk).encode("utf-8"), "text/html; charset=utf-8")
         elif self.path == "/api/status":
@@ -1105,6 +1129,13 @@ class H(BaseHTTPRequestHandler):
             data = json.loads(raw.decode("utf-8") or "{}")
         except Exception:
             data = {}
+        demo_sid = (self.headers.get("X-Dante-Demo") or "").strip()
+        if demo_sid:   # EN/UA: demo tab -> sandbox only / демо-вкладка -> лише пісочниця
+            return self._demo("POST", data, demo_sid)
+        if self.path == "/api/demo/start":
+            from dante import demo
+            sb = demo.start()
+            return self._json({"sid": sb.sid, "answer": "Демо почалось у тимчасовій пісочниці."})
         if self.path == "/api/ask":
             self._json({"answer": ask_kermanych(str(data.get("msg", "")).strip())})
         elif self.path == "/api/train":
@@ -1194,8 +1225,11 @@ def _port_busy(port: int) -> bool:
         return so.connect_ex((HOST, port)) == 0
 
 
-def main() -> int:
+def main(demo: bool = False) -> int:
+    """EN: demo=True (or --demo): own free port, port file untouched, browser opens /?demo=1 (docs/DEMO.md).
+    UA: demo=True (або --demo): свій вільний порт, файл порту не чіпаємо, браузер відкриває /?demo=1."""
     import sys
+    demo = demo or "--demo" in sys.argv
     srv = None
     chosen = None
     for port in PORTS:
@@ -1210,13 +1244,16 @@ def main() -> int:
     if srv is None:
         return 1  # EN: no free port in range / UA: немає вільного порту
     _TOKEN["v"] = load_or_make_token()
-    try:
-        (OUTBOX).mkdir(parents=True, exist_ok=True)
-        (OUTBOX / "web-port.txt").write_text(str(chosen), encoding="ascii")
-    except Exception:
-        pass
+    if not demo:   # EN: a demo server must not steal the real dashboard's port file / UA: демо не чіпає файл порту
+        try:
+            (OUTBOX).mkdir(parents=True, exist_ok=True)
+            (OUTBOX / "web-port.txt").write_text(str(chosen), encoding="ascii")
+        except Exception:
+            pass
     url = f"http://{HOST}:{chosen}/"
-    if "--open" in sys.argv:
+    if demo:
+        url += "?demo=1"
+    if "--open" in sys.argv or demo:
         import webbrowser
         webbrowser.open(url)
     print(f"DANTE web dashboard on {url}  (Ctrl+C — stop)")
