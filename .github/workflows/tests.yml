@@ -35,8 +35,20 @@ jobs:
       - name: Install pytest / Встановити pytest
         run: python -m pip install --upgrade pip pytest
 
+      # EN: jsdom (a browser DOM in Node, no browser download) for the demo tests (docs/DEMO.md)
+      # UA: jsdom (DOM браузера в Node, без завантаження браузера) для тестів демо (docs/DEMO.md)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install jsdom for demo tests / Встановити jsdom для тестів демо
+        working-directory: tests/js
+        run: npm ci --no-audit --no-fund
+
       - name: Tests (one old known failure deselected) / Тести (без одного старого падаючого)
         shell: bash
+        env:
+          DANTE_REQUIRE_JS_TESTS: "1"
         run: |
           IGNORE=""
           # EN: no display on Linux runners: the two tkinter files run on Windows only
